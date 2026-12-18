@@ -71,6 +71,10 @@ test('the show without photos mixes single and consecutive bursts half a second 
     for (; frame && now <= 15000; now += 40) frame(now);
 
     const sideBursts = [...flashes.values()].filter((flash) => flash.x !== width / 2);
+    const mainBurst = [...flashes.values()].find(flash => flash.x === width / 2);
+    assert.equal(mainBurst.y, Math.round(height * 0.34));
+    // Text appears 300 ms after the central flash, then lasts 5.5 seconds.
+    assert.ok(Math.abs(now - 40 - mainBurst.now - 5800) <= 40);
     assert.equal(sideBursts.length, count);
     assert.ok(radius > minRadius, `Burst radius ${radius} should exceed ${minRadius}`);
     for (let index = 1; index < sideBursts.length; index++) {
@@ -122,7 +126,7 @@ function mockOpening(t) {
   });
 }
 
-test('fades the blessing for three seconds after the last character before starting fireworks', async (t) => {
+test('holds the complete blessing for four seconds before the three-second fade and fireworks', async (t) => {
   const controls = mockOpening(t);
   await controls.playIntroPoetry();
 
@@ -134,6 +138,9 @@ test('fades the blessing for three seconds after the last character before start
   assert.equal(startedFading(), false);
   t.mock.timers.tick(1);
   assert.equal(line.textContent, '祝福');
+  t.mock.timers.tick(3999);
+  assert.equal(startedFading(), false);
+  t.mock.timers.tick(1);
   assert.equal(startedFading(), true);
   t.mock.timers.tick(2999);
   assert.equal(controls.finale.play.mock.callCount(), 0);
@@ -154,6 +161,7 @@ test('keeps the default opening blessing and skips automatic fireworks on an emp
   await controls.playIntroPoetry();
   t.mock.timers.tick(3000);
   assert.ok(controls.poetryLinesEl.children[0].textContent.length > 0);
+  t.mock.timers.tick(4000);
   t.mock.timers.tick(3000);
   await Promise.resolve();
   assert.equal(controls.finale.play.mock.callCount(), 0);
@@ -165,8 +173,9 @@ test('cancelling the opening stops its playback and pending fireworks', async (t
   const playback = [];
   controls.onOpeningPlaybackChange = () => playback.push(controls.openingPlaying);
   await controls.playIntroPoetry();
+  t.mock.timers.tick(1000);
   controls.cancelIntroPoetry();
-  t.mock.timers.tick(5000);
+  t.mock.timers.tick(10000);
   assert.deepEqual(playback, [true, false]);
   assert.equal(controls.finale.play.mock.callCount(), 0);
 });
@@ -175,7 +184,7 @@ test('automatic fireworks still play with a saved signer, firework text, or uplo
   const controls = mockOpening(t);
   const playOpening = async () => {
     await controls.playIntroPoetry();
-    t.mock.timers.tick(3000);
+    t.mock.timers.tick(7000);
     t.mock.timers.tick(3000);
   };
   for (const field of ['sender', 'fireworkText']) {

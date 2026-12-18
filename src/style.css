@@ -922,6 +922,7 @@ select:focus-visible,
   border-color: rgba(255, 232, 204, 0.16);
 }
 
+.music-dialog,
 .tree-share-dialog {
   width: min(500px, calc(100 * var(--view-w) - 28px));
   max-height: calc(90 * var(--view-h));
@@ -933,6 +934,7 @@ select:focus-visible,
   color: #f6e8da;
 }
 
+body.landscape-rotated .music-dialog,
 body.landscape-rotated .tree-share-dialog {
   position: fixed;
   inset: auto;
@@ -942,6 +944,7 @@ body.landscape-rotated .tree-share-dialog {
   transform: translate(-50%, -50%) rotate(90deg);
 }
 
+.music-dialog::backdrop,
 .tree-share-dialog::backdrop {
   background: rgba(5, 3, 9, 0.68);
 }
@@ -1434,3 +1437,65 @@ body.gesture-active .sound-toggle {
   scale: 0.72;
   border-width: 2px;
 }
+
+.music-dialog {
+  width: min(390px, calc(100 * var(--view-w) - 28px));
+  background: radial-gradient(ellipse at 0 0, var(--accent-soft), transparent 65%), #100f18;
+  border-color: var(--accent-soft);
+  box-shadow: 0 16px 60px #0009;
+  font: 14px/1.4 system-ui, sans-serif;
+  touch-action: pan-y;
+}
+.music-dialog .photo-modal-header { padding: 0 4px 10px; font-size: 18px; }
+.music-track {
+  display: grid;
+  grid-template-columns: 2em 1fr auto;
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  font: inherit;
+  font-weight: 550;
+  color: #fff7e8;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 12px;
+  padding: 10px;
+  cursor: pointer;
+}
+.music-track[aria-current="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.music-track:hover { border-color: var(--accent); }
+.music-track small,
+.music-track span:first-child,
+.music-track span:last-child,
+.music-credit {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: #d6ccd0;
+  font-variant-numeric: tabular-nums;
+}
+.music-track small { margin-top: 3px; }
+.music-track[aria-current="true"] span:first-child,
+.music-credit a { color: var(--accent); }
+.music-actions, .music-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+  font-size: 13px;
+}
+.music-actions .tool-btn {
+  flex: 1;
+  min-height: 38px;
+  justify-content: center;
+  border-color: var(--accent-soft);
+  font-size: 13px;
+}
+.music-actions .tool-btn[hidden] { display: none; }
+.music-volume input { flex: 1; min-width: 0; accent-color: var(--accent); touch-action: none; }
+.music-volume output { width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+.music-credit { text-align: center; }

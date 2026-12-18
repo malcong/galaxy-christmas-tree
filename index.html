@@ -64,7 +64,7 @@
     <button id="btn-reset" class="tool-btn" title="重置视角 (R)" aria-label="重置相机视角">重置</button>
     <button id="btn-toolbar-landscape" class="tool-btn" type="button" hidden>横屏</button>
     <button id="btn-full" class="tool-btn" type="button" title="切换全屏 (F)" aria-label="切换全屏">全屏</button>
-    <button id="btn-music-next" class="tool-btn" type="button" title="切换内置圣诞曲目 (N)" aria-label="切换下一首圣诞曲目">切歌</button>
+    <button id="btn-music-list" class="tool-btn" type="button" aria-haspopup="dialog" aria-controls="music-dialog">歌单</button>
     <button id="btn-toolbar-hide" class="tool-btn" title="隐藏控制栏 (H)" aria-label="收起设置">收起</button>
     <div id="status" class="status">正在点亮星河…</div>
   </div>
@@ -167,6 +167,24 @@
       <p class="photo-modal-tip">张掌或切换「星云散开」查看照片。捏住可放大，松手放回。也可以点击照片打开，再点击画布返回。</p>
     </div>
   </div>
+
+  <dialog id="music-dialog" class="music-dialog" aria-labelledby="music-title">
+    <div class="photo-modal-header">
+      <strong id="music-title">圣诞歌单</strong>
+      <form method="dialog"><button class="cam-close" aria-label="关闭歌单">×</button></form>
+    </div>
+    <div id="music-list"></div>
+    <div class="music-actions">
+      <button id="music-toggle" class="tool-btn" type="button">播放</button>
+      <button id="btn-music-next" class="tool-btn" type="button" title="下一首 (N)">下一首</button>
+      <button id="music-repeat" class="tool-btn" type="button" aria-pressed="false">单曲循环</button>
+    </div>
+    <label class="music-volume">配乐音量
+      <input id="music-volume" type="range" min="0" max="100" value="75">
+      <output for="music-volume">75%</output>
+    </label>
+    <div class="music-credit">音乐 · Kevin MacLeod　<a href="./audio/music/credits.txt" target="_blank" rel="noopener">来源与授权 ↗</a></div>
+  </dialog>
 
   <dialog id="tree-share-dialog" class="tree-share-dialog" aria-labelledby="tree-share-title">
     <div class="photo-modal-header">

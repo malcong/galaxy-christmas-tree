@@ -127,3 +127,12 @@ export const CHRISTMAS_TRACKS = [
     ],
   },
 ];
+
+// Kevin MacLeod · CC BY 4.0 · 来源与处理说明见 public/audio/music/credits.txt
+export const RECORDINGS = [
+  { id: 'oh-christmas-tree', name: '哦，圣诞树', style: '轻爵士 · 钢琴与吉他', duration: '0:49' },
+  { id: 'jingle-bells', name: '铃儿响叮当', style: '跳跃钢琴 · 钟琴', duration: '1:42' },
+  { id: 'up-on-a-housetop', name: '屋顶上的圣诞老人', style: '摇摆乐 · 萨克斯与大号', duration: '1:08' },
+  { id: 'deck-the-halls', name: '装饰大厅', style: '节日合奏 · 长笛与单簧管', duration: '4:25' },
+  { id: 'we-wish-you', name: '祝你圣诞快乐', style: '渐快的管弦乐 · 双簧管与弦乐', duration: '2:18' },
+];

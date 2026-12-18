@@ -84,6 +84,7 @@ export class Experience {
     this.onError = options.onError || (() => {});
     this.onSpark = options.onSpark || (() => {});
     this.onCanvasTap = options.onCanvasTap || (() => {});
+    this.onStarLight = options.onStarLight || (() => {});
     this.onIntroStart = options.onIntroStart || (() => {});
     this.onFirstFrame = options.onFirstFrame || (() => {});
     this._firstFrameRendered = false;
@@ -1019,6 +1020,7 @@ export class Experience {
           this.introStarBurstDone = true;
           this.sparkBurst.trigger(this._crownVec, this.targetTheme.sparkColors);
           this.treeParticles.triggerPulse(this._crownVec);
+          if (this.mode === 'TREE') this.onStarLight();
         }
         if (!this.introUiRevealed && this.introProgress >= 0.72) {
           this.introUiRevealed = true;

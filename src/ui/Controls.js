@@ -13,6 +13,7 @@ import {
 const GREETING_STORAGE_KEY = 'galaxy_tree_greeting';
 const BLESSING_STORAGE_KEY = 'galaxy_tree_blessing';
 const DEFAULT_GREETING = 'Merry Christmas';
+const BLESSING_HOLD_MS = 4000;
 
 const DEFAULT_BLESSING = {
   to: 'TO: 亲爱的你',
@@ -52,7 +53,7 @@ export class Controls {
     this.btnToolbarHide = document.getElementById('btn-toolbar-hide');
     this.btnToolbarShow = document.getElementById('btn-toolbar-show');
     this.btnSound = document.getElementById('btn-sound');
-    this.btnMusicNext = document.getElementById('btn-music-next');
+    this.musicDialog = document.getElementById('music-dialog');
     this.toolbarHidden = false;
 
     this.photoInput = document.getElementById('photo-input');
@@ -371,9 +372,9 @@ export class Controls {
       t += 120;
     });
 
-    // 最后一个字出现后淡出 3 秒，再检查是否有内容可播放。
+    // 全文打完就移除光标，留出阅读时间后再淡出。
+    schedule(() => cursor.remove(), lastCharacterAt);
     schedule(() => {
-      cursor.remove();
       this.introPoetry.classList.add('is-fading');
       this.introPoetry.classList.remove('is-visible');
       schedule(async () => {
@@ -392,7 +393,7 @@ export class Controls {
           this._setOpeningPlaying(false);
         });
       }, 3000);
-    }, lastCharacterAt);
+    }, lastCharacterAt + BLESSING_HOLD_MS);
   }
 
   _initGreeting() {
@@ -790,9 +791,41 @@ export class Controls {
       this.hintEl.classList.remove('is-toast');
       this._updateHintText?.();
     }
-    if (this.btnMusicNext) {
-      this.btnMusicNext.title = `切换内置曲目${trackName ? `：${trackName}` : ''} (N)`;
+    if (!this.musicDialog || !this.sound) return;
+    const list = this.musicDialog.querySelector('#music-list');
+    if (this.renderedTracks !== this.sound.tracks) {
+      this.renderedTracks = this.sound.tracks;
+      list.replaceChildren(...this.renderedTracks.map((track, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'music-track';
+        const number = document.createElement('span');
+        number.textContent = String(index + 1).padStart(2, '0');
+        const title = document.createElement('span');
+        title.textContent = track.name;
+        const style = document.createElement('small');
+        style.textContent = track.style || '备用合成曲';
+        title.append(style);
+        const time = document.createElement('span');
+        time.textContent = track.duration || '∞';
+        button.append(number, title, time);
+        button.addEventListener('click', () => this.sound.selectTrack(index));
+        return button;
+      }));
     }
+    Array.from(list.children).forEach((row, index) => {
+      const selected = index === this.sound.currentTrackIdx;
+      row.setAttribute('aria-current', String(selected));
+      row.firstElementChild.textContent = selected && playing ? '▶' : String(index + 1).padStart(2, '0');
+    });
+    this.musicDialog.querySelector('#music-toggle').textContent = playing ? '暂停' : '播放';
+    const repeat = this.musicDialog.querySelector('#music-repeat');
+    repeat.setAttribute('aria-pressed', String(this.sound.repeatOne));
+    repeat.classList.toggle('active', this.sound.repeatOne);
+    repeat.hidden = !this.sound.currentTrack.duration;
+    const volume = Math.round(100 * this.sound.musicVolume);
+    this.musicDialog.querySelector('#music-volume').value = volume;
+    this.musicDialog.querySelector('output').textContent = volume + '%';
   }
 
   async _switchTrack() {
@@ -973,7 +1006,11 @@ export class Controls {
     this.btnToolbarHide?.addEventListener('click', () => this.setToolbarHidden(true));
     this.btnToolbarShow?.addEventListener('click', () => this.setToolbarHidden(false));
     this.btnSound?.addEventListener('click', () => this.sound?.toggle());
-    this.btnMusicNext?.addEventListener('click', () => this._switchTrack());
+    document.getElementById('btn-music-list')?.addEventListener('click', () => this.musicDialog.showModal());
+    document.getElementById('music-toggle')?.addEventListener('click', () => this.sound.toggle());
+    document.getElementById('btn-music-next')?.addEventListener('click', () => this.sound.nextTrack());
+    document.getElementById('music-repeat')?.addEventListener('click', () => this.sound.setRepeatOne(!this.sound.repeatOne));
+    document.getElementById('music-volume')?.addEventListener('input', e => this.sound.setMusicVolume(e.target.valueAsNumber / 100));
 
     this.greetingEl.addEventListener('click', () => this._beginEditGreeting());
     this.greetingEl.addEventListener('blur', () => this._finishEditGreeting(true));
@@ -989,6 +1026,13 @@ export class Controls {
 
     document.addEventListener('keydown', (e) => {
       if (this.editingGreeting || document.getElementById('tree-share-dialog').open) return;
+      if (this.musicDialog?.open) {
+        if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+          if (e.key.toLowerCase() === 'n') this.sound.nextTrack();
+          if (e.key.toLowerCase() === 'm') this.sound.toggle();
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         if (this.blessingModal && !this.blessingModal.classList.contains('hidden')) {
           this.closeBlessingModal();

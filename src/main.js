@@ -51,7 +51,8 @@ function showFatalError(msg) {
 async function start() {
   const sound = new SoundEngine({ deferStart: true });
   const tryUnlockAudio = (e) => {
-    if (e.target?.closest?.('#btn-sound, #btn-music-next')) return;
+    if (e.target?.closest?.('#btn-sound, #music-dialog')) return;
+    if (e.type === 'keydown' && ['m', 'n'].includes(e.key.toLowerCase())) return;
     sound.unlock({ fromGesture: true });
   };
   for (const evt of ['pointerdown', 'mousedown', 'touchstart', 'touchend', 'click', 'keydown']) {
@@ -91,7 +92,9 @@ async function start() {
         if (sound.isPendingUnlock) controls?.showAutoplayHint();
       }, 180);
     },
+    onStarLight: () => sound.playStarChime(),
     onIntroStart: () => {
+      sound.stopStarChime();
       document.body.classList.add('intro-pending');
       controls?.cancelIntroPoetry();
       syncPlayback();

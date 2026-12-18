@@ -550,3 +550,143 @@ test('iOS unlock configures playback audioSession, resumes interrupted state, an
   assert.match(htmlPlays[0].src, /^data:audio\/wav;base64,/);
   assert.equal(engineB.isPlaying, true);
 });
+
+function recordingEngine(t) {
+  const log = { instances: [], oscillators: [], filters: [], buffersStarted: 0, resumes: 0, suspends: 0 };
+  const data = new Map();
+  const originals = new Map(['AudioContext', 'Audio', 'localStorage'].map(key =>
+    [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const mocks = {
+    AudioContext: class extends createFakeAudioContextClass(log) {
+      createMediaElementSource() {
+        return { connect: node => { log.musicBus = node; } };
+      }
+    },
+    Audio: class {
+      src = '';
+      plays = 0;
+      getAttribute(key) { return this[key]; }
+      removeAttribute(key) { delete this[key]; }
+      load() {}
+      play() { this.plays++; this.paused = false; this.ended = false; return Promise.resolve(); }
+      pause() { this.paused = true; }
+    },
+    localStorage: { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) },
+  };
+  for (const [key, value] of Object.entries(mocks)) {
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  const engine = new SoundEngine();
+  t.after(() => {
+    engine.dispose();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  return { engine, log };
+}
+
+test('recordings share the ducking bus, advance in order and restore manual preferences', async t => {
+  const { engine, log } = recordingEngine(t);
+  await engine.unlock();
+  const player = engine.player;
+  assert.equal(player.src, './audio/music/oh-christmas-tree.mp3');
+  assert.equal(log.musicBus, engine.musicGain);
+  assert.equal(engine.tracks.length, 5);
+  assert.equal(log.oscillators.length, 0);
+  await engine.unlock();
+  assert.equal(player.plays, 1);
+  player.ended = true;
+  player.onended();
+  assert.equal(player.src, './audio/music/jingle-bells.mp3');
+  await engine.selectTrack(4);
+  engine.setMusicVolume(0.32);
+  engine.setRepeatOne(true);
+  assert.equal(player.loop, true);
+  assert.equal(engine.volumeGain.gain.value, 0.32);
+  assert.equal(engine.sfxGain.gain.value, 0.95);
+  const restored = new SoundEngine();
+  assert.equal(restored.currentTrack.id, 'we-wish-you');
+  assert.equal(restored.repeatOne, true);
+  assert.equal(restored.musicVolume, 0.32);
+  await engine.nextTrack();
+  assert.equal(engine.currentTrackIdx, 0);
+  await engine.setPageHidden(true);
+  assert.equal(player.paused, true);
+  await engine.setPageHidden(false);
+  assert.equal(player.paused, false);
+  await engine.toggle();
+  assert.equal(player.paused, true);
+  assert.equal(engine.isPlaying, false);
+});
+
+test('blocked play waits for a gesture, stale failures cannot interrupt a different track', async t => {
+  const { engine } = recordingEngine(t);
+  engine.ensureAudio();
+  const player = engine.player;
+  const play = player.play;
+  player.play = async () => { throw new DOMException('blocked', 'NotAllowedError'); };
+  await engine.unlock();
+  assert.equal(engine.isPendingUnlock, true);
+  assert.equal(engine.failedTracks.size, 0);
+  let rejectPlay;
+  player.play = () => new Promise((resolve, reject) => { rejectPlay = reject; });
+  await engine.unlock();
+  player.play = play;
+  await engine.nextTrack();
+  rejectPlay(new Error('old request'));
+  await Promise.resolve();
+  assert.equal(engine.currentTrackIdx, 1);
+  assert.equal(engine.isPlaying, true);
+  assert.equal(engine.failedTracks.size, 0);
+});
+
+test('unavailable recordings are skipped once before switching to the synth', async t => {
+  const { engine, log } = recordingEngine(t);
+  engine.ensureAudio();
+  const attempts = [];
+  engine.player.play = async function () {
+    attempts.push(this.src);
+    throw new Error('missing file');
+  };
+  await engine.unlock();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attempts.length, 5);
+  assert.equal(new Set(attempts).size, 5);
+  assert.equal(engine.tracks, CHRISTMAS_TRACKS);
+  assert.equal(engine.isPlaying, true);
+  assert.ok(log.oscillators.length > 0);
+});
+
+test('tap spark plays a soft lower note, pans with the tap and limits rapid repeats', async t => {
+  const { engine, log } = recordingEngine(t);
+  await engine.unlock();
+  const bell = t.mock.method(engine, 'playBellNote');
+  engine.lastSparkMs = -Infinity;
+  engine.playSpark(-0.45);
+  engine.playSpark(0.45);
+  assert.equal(bell.mock.callCount(), 1);
+  assert.deepEqual(bell.mock.calls[0].arguments, [523.25, 0.48, 0.027, 0, engine.sfxGain, -0.45, true]);
+  assert.equal(log.oscillators.length, 2);
+});
+
+test('the star chime has a stereo tail that fades on mute or replay', async t => {
+  const { engine, log } = recordingEngine(t);
+  log.panners = [];
+  await engine.unlock();
+  engine.playStarChime();
+  const bus = engine.starChimeBus;
+  assert.ok(log.panners.some(p => p.pan.value < 0));
+  assert.ok(log.panners.some(p => p.pan.value > 0));
+  assert.ok(log.oscillators.every(o => o.type === 'sine'));
+  engine.stopStarChime();
+  assert.equal(bus.gain.value, 0);
+  engine.playStarChime();
+  const replay = engine.starChimeBus;
+  assert.notEqual(replay, bus);
+  await engine.toggle();
+  assert.equal(replay.gain.value, 0);
+  engine.playStarChime();
+  assert.equal(engine.starChimeBus, null);
+});

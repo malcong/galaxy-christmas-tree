@@ -1,5 +1,6 @@
 const BURST_SECONDS = 1.70;
-const TEXT_SECONDS = 4.0;
+const TEXT_SECONDS = 5.5;
+const TEXT_CENTER = 0.34;
 const CENTER_BURST_START = 2.36;
 const GOLD = '#ffd082';
 const IVORY = '#fff7e2';
@@ -100,13 +101,14 @@ function layoutText(sender, message, width, height) {
   const labels = groups.map((lines, i) => sampleText(mask, ctx, lines, size, widths[i]));
   const gap = labels.length > 1 ? size * 0.30 : 0;
   const totalHeight = rowCount * size * 1.18 + gap;
-  const centerY = height * 0.49;
+  // Keep the first line clear of the top edge for wrapped names and messages.
+  const centerY = Math.max(height * TEXT_CENTER, height * 0.12 + totalHeight / 2);
   let top = centerY - totalHeight / 2;
   for (const label of labels) {
     label.y = top + label.height / 2;
     top += label.height + gap;
   }
-  return labels;
+  return { labels, centerY };
 }
 
 function makeBurst(x, y, start, color, sprite, scale, outer = 104) {
@@ -204,12 +206,10 @@ function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, 
   }
 }
 
-function drawBlessing(ctx, labels, width, age, alpha, reduced, theme, sprite) {
+function drawBlessing(ctx, { labels, centerY }, width, age, alpha, reduced, theme, sprite) {
   const release = reduced ? 0 : unit((age - TEXT_SECONDS + 1.05) / 1.05);
   const flash = reduced ? 0 : Math.exp(-age * 5);
   const expansion = 1 - 0.16 * flash;
-  const centerY = (labels[0].y - labels[0].height / 2
-    + labels.at(-1).y + labels.at(-1).height / 2) / 2;
   ctx.fillStyle = theme.textColor;
   for (const label of labels) {
     for (const [x, y, seed] of label.points) {
@@ -282,12 +282,12 @@ export class BlessingFinale {
       makeBurst(0.89, 0.55, 1.67, '#f2bdff', pearl, 0.81),
     ];
     const centerBurst = reduced ? null : makeBurst(
-      0.5, 0.49, standalone ? bursts.at(-1).start + 0.95 : CENTER_BURST_START, GOLD, amber, 1, 304
+      0.5, TEXT_CENTER, standalone ? bursts.at(-1).start + 0.95 : CENTER_BURST_START, GOLD, amber, 1, 304
     );
     const textStart = centerBurst ? centerBurst.start + 0.30 : 0;
     let width = 0;
     let height = 0;
-    let labels, previous, theme, letterSpark;
+    let layout, previous, theme, letterSpark;
     let elapsed = 0;
     let textChimed = false;
     const render = (now) => {
@@ -307,7 +307,8 @@ export class BlessingFinale {
         this.canvas.width = Math.round(w * dpr);
         this.canvas.height = Math.round(h * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        labels = layoutText(sender, message, w, h);
+        layout = layoutText(sender, message, w, h);
+        if (centerBurst) centerBurst.y = layout.centerY / h;
       }
       const selected = this.getTheme();
       if (selected !== theme) {
@@ -338,7 +339,7 @@ export class BlessingFinale {
         }
         const ignition = reduced ? 1 : 0.48 + 0.52 * unit(age / 0.22);
         const alpha = ignition * unit((TEXT_SECONDS - age) / 1.05);
-        drawBlessing(ctx, labels, width, age, alpha, reduced, theme, letterSpark);
+        drawBlessing(ctx, layout, width, age, alpha, reduced, theme, letterSpark);
       }
       this.frame = requestAnimationFrame(render);
     };

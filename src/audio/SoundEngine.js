@@ -1,4 +1,4 @@
-import { CHRISTMAS_TRACKS } from '../config/tracks.js';
+import { CHRISTMAS_TRACKS, RECORDINGS } from '../config/tracks.js';
 
 const FIREWORK_SAMPLE_BASE = './audio/fireworks/';
 const FIREWORK_SAMPLE_FILES = {
@@ -27,7 +27,20 @@ export class SoundEngine {
     this.onChange = options.onChange || (() => {});
     this.enabled = true;
     this.readyToPlay = !options.deferStart;
+    this.tracks = RECORDINGS;
     this.currentTrackIdx = 0;
+    this.musicVolume = 0.75;
+    this.repeatOne = false;
+    try {
+      const prefs = JSON.parse(globalThis.localStorage?.getItem('galaxy_tree_music') || '{}');
+      this.currentTrackIdx = Math.max(0, RECORDINGS.findIndex(t => t.id === prefs.id));
+      if (Number.isFinite(prefs.volume)) this.musicVolume = clamp(prefs.volume, 0, 1);
+      this.repeatOne = prefs.repeatOne === true;
+    } catch {}
+    this.player = null;
+    this.playRequest = 0;
+    this.failedTracks = new Set();
+    this.recordingActive = false;
     this.noteStep = 0;
     this.musicTimer = 0;
     this.suspendedByPage = false;
@@ -36,6 +49,7 @@ export class SoundEngine {
     this.masterGain = null;
     this.musicGain = null;
     this.sfxGain = null;
+    this.starChimeBus = null;
     this.noiseBuffer = null;
     this.samples = {
       lift: [],
@@ -59,7 +73,7 @@ export class SoundEngine {
       this.ctx &&
       this.ctx.state === 'running' &&
       !this.suspendedByPage &&
-      this.musicTimer
+      (this.musicTimer || this.recordingActive)
     );
   }
 
@@ -68,7 +82,29 @@ export class SoundEngine {
   }
 
   get currentTrack() {
-    return CHRISTMAS_TRACKS[this.currentTrackIdx] || CHRISTMAS_TRACKS[0];
+    return this.tracks[this.currentTrackIdx];
+  }
+
+  _saveMusicPreferences() {
+    try {
+      globalThis.localStorage?.setItem('galaxy_tree_music', JSON.stringify({
+        id: this.currentTrack.id, volume: this.musicVolume, repeatOne: this.repeatOne,
+      }));
+    } catch {}
+  }
+
+  setMusicVolume(value) {
+    this.musicVolume = clamp(value, 0, 1);
+    if (this.volumeGain) this.volumeGain.gain.value = this.musicVolume;
+    this._saveMusicPreferences();
+    this._emitChange();
+  }
+
+  setRepeatOne(value) {
+    this.repeatOne = Boolean(value);
+    if (this.player) this.player.loop = this.repeatOne;
+    this._saveMusicPreferences();
+    this._emitChange();
   }
 
   setOnChange(cb) {
@@ -134,7 +170,7 @@ export class SoundEngine {
       this.ctx = ctx;
 
       ctx.addEventListener?.('statechange', () => {
-        if (this.enabled && this.readyToPlay && ctx.state === 'running' && !this.suspendedByPage && !this.musicTimer) {
+        if (this.enabled && this.readyToPlay && ctx.state === 'running' && !this.suspendedByPage && !this.isPlaying) {
           this.startMusicPlayback();
         } else {
           this._emitChange();
@@ -147,7 +183,27 @@ export class SoundEngine {
 
       this.musicGain = ctx.createGain();
       this.musicGain.gain.value = 0.9;
-      this.musicGain.connect(this.masterGain);
+      this.volumeGain = ctx.createGain();
+      this.volumeGain.gain.value = this.musicVolume;
+      this.musicGain.connect(this.volumeGain);
+      this.volumeGain.connect(this.masterGain);
+
+      // Stream one file at a time through the same ducking bus as the synth.
+      try {
+        if (typeof ctx.createMediaElementSource !== 'function' || !globalThis.Audio) {
+          this._useSynth();
+        } else {
+          const player = new globalThis.Audio();
+          ctx.createMediaElementSource(player).connect(this.musicGain);
+          this.player = player;
+          player.loop = this.repeatOne;
+          player.onended = () => {
+            if (this.recordingActive && player.ended) this.nextTrack(false);
+          };
+        }
+      } catch {
+        this._useSynth();
+      }
 
       const sfxOut = typeof ctx.createDynamicsCompressor === 'function'
         ? (() => {
@@ -263,14 +319,14 @@ export class SoundEngine {
   }
 
   // 主音色：sine 基频 + 2× triangle 双振荡器钟琴音色
-  playBellNote(freq, duration = 0.45, volume = 0.14, delay = 0, destination = this.musicGain, pan = 0) {
+  playBellNote(freq, duration = 0.45, volume = 0.14, delay = 0, destination = this.musicGain, pan = 0, soft = false) {
     const ctx = this.ctx;
     if (!ctx || !freq || !destination) return [];
     const start = ctx.currentTime + delay;
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, start);
-    env.gain.linearRampToValueAtTime(volume, start + 0.008);
+    env.gain.linearRampToValueAtTime(volume, start + (soft ? 0.032 : 0.008));
     env.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     if (pan && typeof ctx.createStereoPanner === 'function') {
       const panner = ctx.createStereoPanner();
@@ -292,7 +348,7 @@ export class SoundEngine {
     osc2.type = 'triangle';
     osc2.frequency.setValueAtTime(freq * 2, start);
     const overGain = ctx.createGain();
-    overGain.gain.value = 0.24;
+    overGain.gain.value = soft ? 0.055 : 0.24;
     osc2.connect(overGain);
     overGain.connect(env);
     osc2.start(start);
@@ -352,10 +408,54 @@ export class SoundEngine {
     src.stop(now + duration + 0.01);
   }
 
+  _useSynth() {
+    this.playRequest++;
+    this.failedTracks.clear();
+    this.tracks = CHRISTMAS_TRACKS;
+    this.currentTrackIdx = 0;
+    this.noteStep = 0;
+    this.player = null;
+  }
+
+  _playRecording() {
+    const player = this.player;
+    const request = ++this.playRequest;
+    const src = './audio/music/' + this.currentTrack.id + '.mp3';
+    if (player.getAttribute('src') !== src) player.src = src;
+    this.recordingActive = true;
+    const failed = error => {
+      // A newer selection, mute or page hide invalidates the previous play().
+      if (request !== this.playRequest) return;
+      this.recordingActive = false;
+      if (error.name === 'NotAllowedError' || error.name === 'AbortError') {
+        this._emitChange();
+        return;
+      }
+      player.onerror = null;
+      this.failedTracks.add(this.currentTrack.id);
+      if (this.failedTracks.size === RECORDINGS.length) {
+        this._useSynth();
+        this.startMusicPlayback();
+      } else {
+        this.nextTrack(false);
+      }
+    };
+    player.onerror = () => {
+      if (player.error) failed(player.error);
+    };
+    player.play().catch(failed);
+  }
+
   startMusicPlayback() {
-    this.stopMusicPlayback();
+    if (this.isPlaying) return;
     if (!this.enabled || !this.readyToPlay || this.suspendedByPage || !this.ctx || this.ctx.state !== 'running') return;
 
+    this._scheduleFireworkPreload();
+    if (this.player) {
+      this._playRecording();
+      this._emitChange();
+      return;
+    }
     const track = this.currentTrack;
     const tick = () => {
       if (!this.enabled || this.suspendedByPage || !this.ctx || this.ctx.state !== 'running') return;
@@ -376,11 +476,13 @@ export class SoundEngine {
 
     tick();
     this.musicTimer = globalThis.setInterval(tick, track.tempoMs);
-    this._scheduleFireworkPreload();
     this._emitChange();
   }
 
   stopMusicPlayback() {
+    this.playRequest++;
+    this.recordingActive = false;
+    this.player?.pause();
     if (this.musicTimer) {
       globalThis.clearInterval(this.musicTimer);
       this.musicTimer = 0;
@@ -495,13 +597,63 @@ export class SoundEngine {
     else if (type === 'chime') this.playSfx('theme');
   }
 
-  playSpark() {
+  stopStarChime() {
+    const bus = this.starChimeBus;
+    if (!bus) return;
+    const now = this.ctx.currentTime;
+    bus.gain.setValueAtTime(bus.gain.value, now);
+    bus.gain.linearRampToValueAtTime(0, now + 0.018);
+    this.starChimeBus = null;
+  }
+
+  playStarChime() {
+    const ctx = this.ctx;
+    if (!this.enabled || this.suspendedByPage || ctx?.state !== 'running' || !this.sfxGain) return;
+    if (!this.starChimeBus) {
+      this.starChimeBus = ctx.createGain();
+      this.starChimeBus.connect(this.sfxGain);
+    }
+    const bus = this.starChimeBus;
+    const now = ctx.currentTime;
+    // Short upper partials give the attack a metallic edge. Slower paired
+    // tones ring out in stereo without needing a reverb sample.
+    const ring = (hz, gain, length, delay, pan, attack = 0.008) => {
+      const start = now + delay;
+      const tone = ctx.createOscillator();
+      const env = ctx.createGain();
+      tone.type = 'sine';
+      tone.frequency.setValueAtTime(hz, start);
+      env.gain.setValueAtTime(0.0001, start);
+      env.gain.linearRampToValueAtTime(gain, start + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, start + length);
+      tone.connect(env);
+      if (pan && ctx.createStereoPanner) {
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = pan;
+        env.connect(panner);
+        panner.connect(bus);
+      } else {
+        env.connect(bus);
+      }
+      tone.start(start);
+      tone.stop(start + length + 0.01);
+    };
+
+    ring(1046.5, 0.078, 1.85, 0, 0, 0.004);
+    ring(2806, 0.021, 0.38, 0, 0, 0.003);
+    ring(2093, 0.033, 1.37, 0.012, -0.28);
+    ring(1567.98, 0.038, 2.05, 0.056, 0.28, 0.021);
+    ring(2095.2, 0.015, 1.88, 0.114, 0.46, 0.045);
+    ring(1045, 0.019, 2.23, 0.16, -0.46, 0.07);
+  }
+
+  playSpark(pan = 0) {
     if (!this.enabled || this.suspendedByPage || !this.ctx || this.ctx.state !== 'running') return;
     const nowMs = globalThis.performance?.now?.() ?? Date.now();
-    if (nowMs - this.lastSparkMs < 75) return;
+    if (nowMs - this.lastSparkMs < 110) return;
     this.lastSparkMs = nowMs;
-    const scale = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
-    this.playBellNote(scale[this.sparkIndex++ % scale.length], 0.28, 0.08, 0, this.sfxGain);
+    const scale = [523.25, 587.33, 659.25, 783.99, 880];
+    this.playBellNote(scale[this.sparkIndex++ % scale.length], 0.48, 0.027, 0, this.sfxGain, pan, true);
   }
 
   markSceneReady() {
@@ -509,7 +661,7 @@ export class SoundEngine {
     this.readyToPlay = true;
     if (!this.enabled || this.suspendedByPage) return;
     if (this.ctx?.state === 'running') {
-      if (!this.musicTimer) this.startMusicPlayback();
+      if (!this.isPlaying) this.startMusicPlayback();
       return;
     }
     this.unlock({ fromGesture: false });
@@ -537,30 +689,40 @@ export class SoundEngine {
       }
     }
     if (!this.enabled || this.suspendedByPage) return false;
-    if (this.readyToPlay && ctx?.state === 'running' && !this.musicTimer) {
+    if (this.readyToPlay && ctx?.state === 'running' && !this.isPlaying) {
       this.startMusicPlayback();
     }
     this._emitChange();
     return this.isPlaying;
   }
 
-  async nextTrack() {
-    this.currentTrackIdx = (this.currentTrackIdx + 1) % CHRISTMAS_TRACKS.length;
-    this.noteStep = 0;
-    this.enabled = true;
-    this.readyToPlay = true;
+  nextTrack(manual = true) {
+    let index = this.currentTrackIdx;
+    do {
+      index = (index + 1) % this.tracks.length;
+    } while (this.failedTracks.has(this.tracks[index].id));
+    return this.selectTrack(index, manual);
+  }
+
+  async selectTrack(index, manual = true) {
+    if (!this.tracks[index]) return;
     this.stopMusicPlayback();
-    await this.unlock({ fromGesture: true });
-    if (this.enabled && this.ctx?.state === 'running' && !this.musicTimer) {
-      this.startMusicPlayback();
+    this.currentTrackIdx = index;
+    this.noteStep = 0;
+    if (manual) {
+      this.failedTracks.delete(this.currentTrack.id);
+      this.enabled = true;
+      this.readyToPlay = true;
+      this._saveMusicPreferences();
     }
-    this._emitChange();
+    await this.unlock({ fromGesture: manual });
     return this.currentTrack;
   }
 
   async toggle() {
     if (this.isPlaying) {
       this.enabled = false;
+      this.stopStarChime();
       this.stopMusicPlayback();
       this._emitChange();
       return false;
@@ -576,6 +738,7 @@ export class SoundEngine {
     this.suspendedByPage = Boolean(hidden);
 
     if (this.suspendedByPage) {
+      this.stopStarChime();
       this.stopMusicPlayback();
       if (this.ctx?.state === 'running' && typeof this.ctx.suspend === 'function') {
         try {
@@ -601,7 +764,16 @@ export class SoundEngine {
   }
 
   dispose() {
+    this.stopStarChime();
+    this.enabled = false;
     this.stopMusicPlayback();
+    if (this.player) {
+      this.player.onerror = null;
+      this.player.onended = null;
+      this.player.removeAttribute('src');
+      this.player.load();
+      this.player = null;
+    }
     this._iosHtmlAudio = null;
     globalThis.clearTimeout(this._preloadTimer);
     this._preloadTimer = 0;

@@ -2,7 +2,9 @@
 
 基于 **Three.js (WebGL2 GLSL ES 3.00)** 与 **MediaPipe Hands** 构建的互动 3D 星河粒子圣诞树，融合螺旋生长开场动画、多主题切换、可编辑冬日祝福与粒子文字烟花、内置圣诞音乐与真实烟花音效、3D 圆形流金照片画廊、二维码分享与摄像头手势交互。
 
-- **在线体验（GitHub Pages）**：https://zwxll.github.io/galaxy-christmas-tree/
+本版本基于 [zwxll/galaxy-christmas-tree](https://github.com/zwxll/galaxy-christmas-tree) 修改，原作者抖音号为 `Vvxxx1223`。
+
+- [在线体验本版本](https://malcong.github.io/galaxy-christmas-tree/) · [原版演示](https://zwxll.github.io/galaxy-christmas-tree/)
 - **抖音教程与作者主页**：抖音号 **`Vvxxx1223`**（抖音主页有详细使用教程视频）
 
 ## 效果预览
@@ -20,7 +22,9 @@
 - **螺旋生长开场动画 & 轻量 HDR Bloom**：8.7 万+ 分层星河粒子（12 圈波纹底座、四旋臂星盘、螺旋绸带、流苏、十字星芒、飘雪、流星与 SDF 五角星），搭配 1/4 分辨率轻量 3-Pass 泛光，高帧率流畅运行。
 - **4 套星河主题平滑切换**：粉金星河、冰蓝极光、经典绿金、紫罗兰星云一键过渡。
 - **内置圣诞音乐 & 真实烟花立体声效**：
-  - 内置 3 首可切换圣诞曲目（`🔔 Jingle Bells Pop` / `✨ Silent Night Starlight` / `🎄 We Wish You Swing`），采用钟琴音色、Warm Pad 三和弦铺底与雪橇铃沙锤动态合成，支持一键「切歌」。
+  - 点击「设置」里的「歌单」，可选《哦，圣诞树》《铃儿响叮当》《屋顶上的圣诞老人》《装饰大厅》和《祝你圣诞快乐》。默认顺序循环，可切换单曲循环。浏览器会记住手动选曲、循环模式和配乐音量。
+  - 五首录音由 [Kevin MacLeod](https://incompetech.com/) 提供，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授权，已调节响度、淡入并转码。[曲目来源与修改说明](./public/audio/music/credits.txt) 随站点发布。
+  - 每次只加载当前曲目。如录音不可用，会跳到下一首。若所有录音均不可用，则启用原有的三首合成曲。
   - 集成真实录制的烟花升空、空中炸响与噼啪尾音 MP3 立体声样本，以及翻页、散开、聚合、切换主题等交互音效。
   - 统一默认开启按钮，等待粒子首帧渲染后同步起播，并适配 iOS 静音键播放会话与微信内置浏览器解锁。
 - **照片粒子烟花秀 & 定制粒子文字烟花**：
