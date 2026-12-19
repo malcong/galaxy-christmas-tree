@@ -84,7 +84,6 @@ export class Experience {
     this.onError = options.onError || (() => {});
     this.onSpark = options.onSpark || (() => {});
     this.onSwipeUp = options.onSwipeUp || (() => {});
-    this.returnDelay = 0;
     this.onCanvasTap = options.onCanvasTap || (() => {});
     this.onStarLight = options.onStarLight || (() => {});
     this.onIntroStart = options.onIntroStart || (() => {});
@@ -224,7 +223,6 @@ export class Experience {
         // 照片烟花期间树体已隐藏，结束时直接展示散开的粒子。
         if (completion.hadPhotos) this.scatterFactor = 1;
         this.setMode('SCATTER');
-        this.returnDelay = completion.hadPhotos ? 5 : 2.6;
       } else if (!playing && this.fireworkCountdown) {
         this.cancelCountdown();
       }
@@ -356,18 +354,7 @@ export class Experience {
     this._emitStatus();
   }
 
-  _advanceReturn(dt) {
-    if (!this.returnDelay) return;
-    if (this.mode !== 'SCATTER' || this.dragging.size || this.hoveredPhotoId) {
-      this.returnDelay = 0;
-      return;
-    }
-    this.returnDelay -= dt;
-    if (this.returnDelay <= 0) this.setMode('TREE');
-  }
-
   setMode(mode) {
-    this.returnDelay = 0;
     this.photoFireworks.stop();
     this.cancelCountdown();
     if (mode !== 'FOCUS') {
@@ -954,7 +941,6 @@ export class Experience {
     this.canvas.addEventListener('webglcontextlost', this._onContextLost);
 
     this._onPointerDown = (e) => {
-      this.returnDelay = 0;
       try {
         this.canvas.setPointerCapture(e.pointerId);
       } catch (_) {}
@@ -1056,7 +1042,6 @@ export class Experience {
     };
 
     this._onWheel = (e) => {
-      this.returnDelay = 0;
       e.preventDefault();
       this.targetDistance = clamp(this.targetDistance + e.deltaY * 0.013, 12, 36);
     };
@@ -1110,7 +1095,6 @@ export class Experience {
       this.pitch += (this.targetPitch - this.pitch) * camDamp;
       this.distance += (this.targetDistance - this.distance) * camDamp;
 
-      this._advanceReturn(dt);
       const targetScatter =
         this.mode === 'SCATTER' || (this.mode === 'FOCUS' && this.modeBeforeFocus === 'SCATTER')
           ? 1.0

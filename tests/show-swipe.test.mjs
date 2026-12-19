@@ -37,14 +37,13 @@ test('mouse lift launches and touch down returns without tilting the camera', ()
   assert.equal(view.targetYaw, 0);
 });
 
-test('landscape maps the vertical axis, and dragging cancels automatic return', () => {
+test('landscape keeps the nebula during rotation and gathers on a downward swipe', () => {
   const view = scene(true);
   swipe(view, point(350, 300, 170));
   assert.ok(view.photoFireworks.playing);
   view.setMode('SCATTER');
-  view.returnDelay = 3;
   swipe(view, point(250, 450, 200));
-  assert.equal(view.returnDelay, 0);
+  assert.equal(view.mode, 'SCATTER');
   assert.notEqual(view.targetYaw, 0);
   swipe(view, point(120, 300, 140));
   assert.equal(view.mode, 'TREE');
@@ -63,4 +62,16 @@ test('slow, diagonal, cancelled and multi-touch gestures do not launch', () => {
   view._onPointerUp({ ...point(250, 100, 125), type: 'pointerup' });
   assert.notEqual(view.targetDistance, 23);
   assert.equal(view.photoFireworks.playing, false);
+});
+
+test('only a downward swipe gathers the nebula from portrait touch or desktop mouse', () => {
+  for (const pointer of ['touch', 'mouse']) {
+    const view = scene();
+    view.setMode('SCATTER');
+    swipe(view, point(250, 150, 160, pointer));
+    assert.equal(view.mode, 'SCATTER');
+    assert.equal(view.photoFireworks.playing, false);
+    swipe(view, point(250, 450, 160, pointer));
+    assert.equal(view.mode, 'TREE');
+  }
 });

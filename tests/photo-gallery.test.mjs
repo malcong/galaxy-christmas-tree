@@ -35,7 +35,6 @@ test('a completed fireworks show scatters the scene while a cancelled or failed 
   const experience = Object.assign(Object.create(Experience.prototype), {
     mode: 'TREE',
     scatterFactor: 0,
-    dragging: new Map(),
     targetTheme: THEMES.pinkGold,
     onPhotoFireworksChange(playing, failed) { events.push([playing, failed]); },
     playFireworksWithoutPhotos(complete) { finishPlain = complete; },
@@ -55,10 +54,7 @@ test('a completed fireworks show scatters the scene while a cancelled or failed 
   finishPlain();
   assert.equal(experience.mode, 'SCATTER');
 
-  experience._advanceReturn(1);
-  assert.equal(experience.mode, 'SCATTER');
-  experience._advanceReturn(2);
-  assert.equal(experience.mode, 'TREE');
+  experience.setMode('TREE');
   show.start([]);
   show.update(0.1, true, 390, 844);
   show.stop();
@@ -77,11 +73,6 @@ test('a completed fireworks show scatters the scene while a cancelled or failed 
   assert.equal(experience.scatterFactor, 1);
   assert.deepEqual(events.at(-1), [false, false]);
 
-  experience.hoveredPhotoId = 'photo';
-  experience._advanceReturn(1);
-  experience.hoveredPhotoId = null;
-  experience._advanceReturn(6);
-  assert.equal(experience.mode, 'SCATTER');
   experience.setMode('TREE');
   show.start(['bad']);
   await new Promise(resolve => setImmediate(resolve));

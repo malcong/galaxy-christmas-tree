@@ -520,7 +520,7 @@ export class Controls {
   }
 
   syncPhotoFireworksUI(playing, failed) {
-    if (playing) this._showToast('↓ 向下快划，回到圣诞树', 2600);
+    if (playing || this.experience.mode === 'SCATTER') this._showToast('↓ 向下快划，回到圣诞树', 2600);
     else if (this.experience.mode === 'TREE' && !failed) this._showToast('↑ 向上快划，点亮烟花');
     this.btnPhotoFireworks.classList.toggle('active', playing);
     this.btnPhotoFireworks.setAttribute('aria-pressed', String(playing));
