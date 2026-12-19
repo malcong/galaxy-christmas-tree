@@ -83,6 +83,8 @@ export class Experience {
     this.onStatus = options.onStatus || (() => {});
     this.onError = options.onError || (() => {});
     this.onSpark = options.onSpark || (() => {});
+    this.onSwipeUp = options.onSwipeUp || (() => {});
+    this.returnDelay = 0;
     this.onCanvasTap = options.onCanvasTap || (() => {});
     this.onStarLight = options.onStarLight || (() => {});
     this.onIntroStart = options.onIntroStart || (() => {});
@@ -222,6 +224,7 @@ export class Experience {
         // 照片烟花期间树体已隐藏，结束时直接展示散开的粒子。
         if (completion.hadPhotos) this.scatterFactor = 1;
         this.setMode('SCATTER');
+        this.returnDelay = completion.hadPhotos ? 5 : 2.6;
       } else if (!playing && this.fireworkCountdown) {
         this.cancelCountdown();
       }
@@ -353,7 +356,18 @@ export class Experience {
     this._emitStatus();
   }
 
+  _advanceReturn(dt) {
+    if (!this.returnDelay) return;
+    if (this.mode !== 'SCATTER' || this.dragging.size || this.hoveredPhotoId) {
+      this.returnDelay = 0;
+      return;
+    }
+    this.returnDelay -= dt;
+    if (this.returnDelay <= 0) this.setMode('TREE');
+  }
+
   setMode(mode) {
+    this.returnDelay = 0;
     this.photoFireworks.stop();
     this.cancelCountdown();
     if (mode !== 'FOCUS') {
@@ -901,6 +915,28 @@ export class Experience {
     }
   }
 
+  _swipeDirection() {
+    if (!this.introCompleted || this.mode === 'FOCUS') return 0;
+    return this.photoFireworks.playing || this.mode === 'SCATTER' ? 1 : -1;
+  }
+
+  _stroke(e, meta) {
+    const x = e.clientX - meta.x;
+    const y = e.clientY - meta.y;
+    const rotated = isLandscapeRotated();
+    return {
+      x, y, ms: e.timeStamp - meta.t,
+      along: meta.direction * (rotated ? -x : y),
+      across: Math.abs(rotated ? y : x),
+    };
+  }
+
+  _rotateDrag(dx, dy, touch) {
+    const rotated = isLandscapeRotated();
+    this.targetYaw += (rotated ? dy : dx) * 0.0065 * (touch || this.mobile ? 1 : -1);
+    this.targetPitch = clamp(this.targetPitch + (rotated ? -dx : dy) * 0.0048, -0.08, 1.12);
+  }
+
   _bindEvents() {
     this._onResize = () => this._resize();
     window.addEventListener('resize', this._onResize);
@@ -918,12 +954,16 @@ export class Experience {
     this.canvas.addEventListener('webglcontextlost', this._onContextLost);
 
     this._onPointerDown = (e) => {
+      this.returnDelay = 0;
       try {
         this.canvas.setPointerCapture(e.pointerId);
       } catch (_) {}
       this.dragging.set(e.pointerId, [e.clientX, e.clientY]);
       if (this.dragging.size === 1) {
-        this.pointerDownMeta = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
+        this.pointerDownMeta = {
+          x: e.clientX, y: e.clientY, t: e.timeStamp, moved: false,
+          direction: e.button === 0 ? this._swipeDirection() : 0,
+        };
       } else {
         this.pointerDownMeta = null;
       }
@@ -946,10 +986,18 @@ export class Experience {
       }
 
       if (this.dragging.size === 1) {
-        const yawDir = e.pointerType === 'touch' || this.mobile ? 1 : -1;
-        const rotated = isLandscapeRotated();
-        this.targetYaw += (rotated ? dy : dx) * 0.0065 * yawDir;
-        this.targetPitch = clamp(this.targetPitch + (rotated ? -dx : dy) * 0.0048, -0.08, 1.12);
+        // Reserve a fast vertical stroke for the show. Replay any buffered
+        // displacement when it turns into an ordinary camera drag.
+        const meta = this.pointerDownMeta;
+        const touch = e.pointerType === 'touch';
+        if (meta?.direction) {
+          const { x, y, along, across, ms } = this._stroke(e, meta);
+          if (ms < 450 && (!meta.moved || (along > across * 1.6 && along >= (ms - 65) * 0.24))) return;
+          meta.direction = 0;
+          this._rotateDrag(x, y, touch);
+        } else {
+          this._rotateDrag(dx, dy, touch);
+        }
       } else if (this.dragging.size === 2) {
         const pts = [...this.dragging.values()];
         const d = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
@@ -962,8 +1010,27 @@ export class Experience {
 
     this._onPointerUp = (e) => {
       const meta = this.pointerDownMeta;
-      if (this.dragging.size === 1 && meta && !meta.moved && performance.now() - meta.t < 320) {
-        if (e.type === 'pointerup') this.onCanvasTap();
+      if (!this.dragging.has(e.pointerId)) return;
+      const ms = meta ? e.timeStamp - meta.t : 0;
+      if (meta?.direction && e.type === 'pointerup') {
+        const { x, y, along, across } = this._stroke(e, meta);
+        const min = clamp(this.canvas.clientHeight * 0.11, 54, 108);
+        if (Math.hypot(x, y) > 7) meta.moved = true;
+        if (meta.direction === this._swipeDirection() && ms < 450 &&
+            along >= Math.max(min, ms * 0.28, across * 1.6)) {
+          if (meta.direction < 0) {
+            this.triggerSparkAtClient(e.clientX, e.clientY);
+            this.onSwipeUp();
+          } else {
+            if (this.photoFireworks.hasPhotos && !this.fireworkCountdown) this.scatterFactor = 1;
+            this.setMode('TREE');
+          }
+        } else if (meta.moved) {
+          this._rotateDrag(x, y, e.pointerType === 'touch');
+        }
+      }
+      if (e.type === 'pointerup' && meta && !meta.moved && ms < 320) {
+        this.onCanvasTap();
         let handled = false;
         if (
           this.photoWall.shouldRender() &&
@@ -989,6 +1056,7 @@ export class Experience {
     };
 
     this._onWheel = (e) => {
+      this.returnDelay = 0;
       e.preventDefault();
       this.targetDistance = clamp(this.targetDistance + e.deltaY * 0.013, 12, 36);
     };
@@ -1042,6 +1110,7 @@ export class Experience {
       this.pitch += (this.targetPitch - this.pitch) * camDamp;
       this.distance += (this.targetDistance - this.distance) * camDamp;
 
+      this._advanceReturn(dt);
       const targetScatter =
         this.mode === 'SCATTER' || (this.mode === 'FOCUS' && this.modeBeforeFocus === 'SCATTER')
           ? 1.0

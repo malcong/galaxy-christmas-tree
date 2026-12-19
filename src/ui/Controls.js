@@ -385,6 +385,9 @@ export class Controls {
           if (finaleRunId !== this.poetryRunId) return;
           if (this.experience.mode !== 'TREE' || !this.experience.photoWall.items.some(photo => photo.dataUrl)) {
             this._setOpeningPlaying(false);
+            if (this.experience.mode === 'TREE' && !this.experience.photoFireworks.playing) {
+              this._showToast('↑ 向上快划，点亮烟花', 3600);
+            }
             return;
           }
         }
@@ -430,12 +433,10 @@ export class Controls {
       if (!this.hintEl || this.hintEl.classList.contains('is-toast')) return;
       const compact = this.experience.mobile || this.viewportW <= 820;
       if (compact) {
-        this.hintEl.textContent = this.shared
-          ? '单指旋转 · 双指缩放 · 点击撒星光/照片'
-          : '单指旋转 · 双指缩放 · 点击撒星光 · 点击文字改祝福';
+        this.hintEl.textContent = '上划放烟花 · 下划聚成树 · 拖动旋转 · 双指缩放';
       } else {
         this.hintEl.textContent =
-          '拖拽旋转 · 滚轮缩放 · 点击撒星光/照片 · G 抓照片 · Space 暂停 · X 星云';
+          '按住上划放烟花 · 下划聚成树 · 拖拽旋转 · 滚轮缩放 · G 抓照片 · Space 暂停 · X 星云';
       }
     };
     this._updateHintText();
@@ -519,6 +520,8 @@ export class Controls {
   }
 
   syncPhotoFireworksUI(playing, failed) {
+    if (playing) this._showToast('↓ 向下快划，回到圣诞树', 2600);
+    else if (this.experience.mode === 'TREE' && !failed) this._showToast('↑ 向上快划，点亮烟花');
     this.btnPhotoFireworks.classList.toggle('active', playing);
     this.btnPhotoFireworks.setAttribute('aria-pressed', String(playing));
     this.btnPhotoFireworks.textContent = playing ? '停止烟花' : '烟花秀';

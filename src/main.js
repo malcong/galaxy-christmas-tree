@@ -110,6 +110,7 @@ async function start() {
       if (photoId) sound.playSfx('flip');
     },
     onReticleUpdate: (st) => controls?.updateReticle(st),
+    onSwipeUp: () => controls?.startFireworks(),
     onCanvasTap: () => landscape?.toggleControls(),
     onPhotoFireworksChange: (playing, failed) => {
       controls?.syncPhotoFireworksUI(playing, failed);
