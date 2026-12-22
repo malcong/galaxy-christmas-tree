@@ -31,12 +31,10 @@ export class SoundEngine {
     this.tracks = RECORDINGS;
     this.currentTrackIdx = 0;
     this.musicVolume = 0.75;
-    this.repeatOne = false;
     try {
       const prefs = JSON.parse(globalThis.localStorage?.getItem('galaxy_tree_music') || '{}');
       this.currentTrackIdx = Math.max(0, RECORDINGS.findIndex(t => t.id === prefs.id));
       if (Number.isFinite(prefs.volume)) this.musicVolume = clamp(prefs.volume, 0, 1);
-      this.repeatOne = prefs.repeatOne === true;
     } catch {}
     this.player = null;
     this.playRequest = 0;
@@ -89,7 +87,7 @@ export class SoundEngine {
   _saveMusicPreferences() {
     try {
       globalThis.localStorage?.setItem('galaxy_tree_music', JSON.stringify({
-        id: this.currentTrack.id, volume: this.musicVolume, repeatOne: this.repeatOne,
+        id: this.currentTrack.id, volume: this.musicVolume,
       }));
     } catch {}
   }
@@ -97,13 +95,6 @@ export class SoundEngine {
   setMusicVolume(value) {
     this.musicVolume = clamp(value, 0, 1);
     if (this.volumeGain) this.volumeGain.gain.value = this.musicVolume;
-    this._saveMusicPreferences();
-    this._emitChange();
-  }
-
-  setRepeatOne(value) {
-    this.repeatOne = Boolean(value);
-    if (this.player) this.player.loop = this.repeatOne;
     this._saveMusicPreferences();
     this._emitChange();
   }
@@ -197,7 +188,6 @@ export class SoundEngine {
           const player = new globalThis.Audio();
           ctx.createMediaElementSource(player).connect(this.musicGain);
           this.player = player;
-          player.loop = this.repeatOne;
           player.onended = () => {
             if (this.recordingActive && player.ended) this.nextTrack(false);
           };
@@ -413,7 +403,6 @@ export class SoundEngine {
     this.playRequest++;
     this.failedTracks.clear();
     this.tracks = CHRISTMAS_TRACKS;
-    this.currentTrackIdx = 0;
     this.noteStep = 0;
     this.player = null;
   }
@@ -460,7 +449,11 @@ export class SoundEngine {
     const track = this.currentTrack;
     const tick = () => {
       if (!this.enabled || this.suspendedByPage || !this.ctx || this.ctx.state !== 'running') return;
-      const freq = track.melody[this.noteStep % track.melody.length];
+      if (this.noteStep >= track.melody.length) {
+        this.nextTrack(false);
+        return;
+      }
+      const freq = track.melody[this.noteStep];
       if (freq > 0) {
         this.playBellNote(freq, (track.tempoMs / 1000) * 1.9, 0.14);
       }
@@ -475,8 +468,8 @@ export class SoundEngine {
       this.noteStep++;
     };
 
-    tick();
     this.musicTimer = globalThis.setInterval(tick, track.tempoMs);
+    tick();
     this._emitChange();
   }
 

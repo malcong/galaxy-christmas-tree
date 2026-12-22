@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CHRISTMAS_TRACKS } from '../src/config/tracks.js';
+import { CHRISTMAS_TRACKS, RECORDINGS } from '../src/config/tracks.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { PhotoFireworks, sampleFireworkImage } from '../src/scene/PhotoFireworks.js';
 import { BlessingFinale } from '../src/ui/BlessingFinale.js';
@@ -114,14 +114,13 @@ test('CHRISTMAS_TRACKS defines the 3 switchable tracks with exact tempos, sleigh
   assert.deepEqual(
     CHRISTMAS_TRACKS.map((t) => [t.tempoMs, t.sleighBell]),
     [
+      [300, false],
       [250, true],
-      [360, false],
-      [265, true],
+      [245, true],
     ]
   );
-  assert.match(CHRISTMAS_TRACKS[0].name, /Jingle Bells Pop/);
-  assert.match(CHRISTMAS_TRACKS[1].name, /Silent Night Starlight/);
-  assert.match(CHRISTMAS_TRACKS[2].name, /We Wish You Swing/);
+  assert.deepEqual(CHRISTMAS_TRACKS.map(t => t.id), RECORDINGS.map(t => t.id));
+  assert.deepEqual(RECORDINGS.map(t => t.id), ['oh-christmas-tree', 'jingle-bells', 'up-on-a-housetop']);
 
   for (const track of CHRISTMAS_TRACKS) {
     assert.equal(track.melody.length % 8, 0);
@@ -151,6 +150,12 @@ test('SoundEngine schedules bell melody, warm pad + bass every 8 steps, 5800Hz s
   const unlocked = await engine.unlock();
   assert.equal(unlocked, true);
   assert.equal(engine.isPlaying, true);
+  assert.equal(engine.currentTrack.tempoMs, 300);
+  assert.equal(log.buffersStarted, 0);
+  t.mock.timers.tick(600);
+  assert.equal(log.buffersStarted, 0);
+  log.oscillators.length = 0;
+  await engine.nextTrack();
   assert.equal(engine.currentTrack.tempoMs, 250);
 
   // Step 0: melody (2 osc) + warm pad (3 triangle osc) + bass (2 osc) + sleigh shaker (1 noise)
@@ -167,19 +172,11 @@ test('SoundEngine schedules bell melody, warm pad + bass every 8 steps, 5800Hz s
   assert.equal(log.buffersStarted, 2);
   assert.equal(log.oscillators.length, 9);
 
-  // Switch to Silent Night Starlight (360ms, sleighBell: false)
-  const track2 = await engine.nextTrack();
-  assert.equal(track2.tempoMs, 360);
-  assert.equal(track2.sleighBell, false);
-  const bufBeforeTrack2Step2 = log.buffersStarted;
-  t.mock.timers.tick(720); // steps 1 & 2
-  assert.equal(log.buffersStarted, bufBeforeTrack2Step2);
-
-  // Switch to We Wish You Swing (265ms, sleighBell: true)
   const track3 = await engine.nextTrack();
-  assert.equal(track3.tempoMs, 265);
+  assert.equal(track3.tempoMs, 245);
   assert.equal(track3.sleighBell, true);
-  assert.equal(log.buffersStarted, bufBeforeTrack2Step2 + 1);
+  t.mock.timers.tick(track3.tempoMs * track3.melody.length);
+  assert.equal(engine.currentTrackIdx, 0);
 });
 
 test('SoundEngine defaults to enabled on load and unified toggle controls both music and all 5 SFX', async (t) => {
@@ -593,22 +590,24 @@ test('recordings share the ducking bus, advance in order and restore manual pref
   const player = engine.player;
   assert.equal(player.src, './audio/music/oh-christmas-tree.mp3');
   assert.equal(log.musicBus, engine.musicGain);
-  assert.equal(engine.tracks.length, 5);
+  assert.equal(engine.tracks.length, 3);
   assert.equal(log.oscillators.length, 0);
   await engine.unlock();
   assert.equal(player.plays, 1);
   player.ended = true;
   player.onended();
   assert.equal(player.src, './audio/music/jingle-bells.mp3');
-  await engine.selectTrack(4);
+  for (const id of ['up-on-a-housetop', 'oh-christmas-tree']) {
+    player.ended = true;
+    player.onended();
+    assert.equal(player.src, './audio/music/' + id + '.mp3');
+  }
+  await engine.selectTrack(2);
   engine.setMusicVolume(0.32);
-  engine.setRepeatOne(true);
-  assert.equal(player.loop, true);
   assert.equal(engine.volumeGain.gain.value, 0.32);
   assert.equal(engine.sfxGain.gain.value, 0.95);
   const restored = new SoundEngine();
-  assert.equal(restored.currentTrack.id, 'we-wish-you');
-  assert.equal(restored.repeatOne, true);
+  assert.equal(restored.currentTrack.id, 'up-on-a-housetop');
   assert.equal(restored.musicVolume, 0.32);
   await engine.nextTrack();
   assert.equal(engine.currentTrackIdx, 0);
@@ -652,8 +651,8 @@ test('unavailable recordings are skipped once before switching to the synth', as
   };
   await engine.unlock();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(attempts.length, 5);
-  assert.equal(new Set(attempts).size, 5);
+  assert.equal(attempts.length, 3);
+  assert.equal(new Set(attempts).size, 3);
   assert.equal(engine.tracks, CHRISTMAS_TRACKS);
   assert.equal(engine.isPlaying, true);
   assert.ok(log.oscillators.length > 0);
@@ -689,4 +688,17 @@ test('the star chime has a stereo tail that fades on mute or replay', async t =>
   assert.equal(replay.gain.value, 0);
   engine.playStarChime();
   assert.equal(engine.starChimeBus, null);
+});
+
+test('obsolete saved tracks start the playlist at track one without single repeat', async t => {
+  recordingEngine(t);
+  for (const id of ['deck-the-halls', 'we-wish-you']) {
+    localStorage.setItem('galaxy_tree_music', JSON.stringify({ id, repeatOne: true, volume: .4 }));
+    const engine = new SoundEngine();
+    await engine.unlock();
+    assert.equal(engine.currentTrackIdx, 0);
+    assert.equal(engine.musicVolume, .4);
+    assert.ok(!engine.player.loop);
+    engine.dispose();
+  }
 });

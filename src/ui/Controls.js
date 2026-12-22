@@ -791,10 +791,6 @@ export class Controls {
       row.firstElementChild.textContent = selected && playing ? '▶' : String(index + 1).padStart(2, '0');
     });
     this.musicDialog.querySelector('#music-toggle').textContent = playing ? '暂停' : '播放';
-    const repeat = this.musicDialog.querySelector('#music-repeat');
-    repeat.setAttribute('aria-pressed', String(this.sound.repeatOne));
-    repeat.classList.toggle('active', this.sound.repeatOne);
-    repeat.hidden = !this.sound.currentTrack.duration;
     const volume = Math.round(100 * this.sound.musicVolume);
     this.musicDialog.querySelector('#music-volume').value = volume;
     this.musicDialog.querySelector('output').textContent = volume + '%';
@@ -987,7 +983,6 @@ export class Controls {
     document.getElementById('btn-music-list')?.addEventListener('click', () => this.musicDialog.showModal());
     document.getElementById('music-toggle')?.addEventListener('click', () => this.sound.toggle());
     document.getElementById('btn-music-next')?.addEventListener('click', () => this.sound.nextTrack());
-    document.getElementById('music-repeat')?.addEventListener('click', () => this.sound.setRepeatOne(!this.sound.repeatOne));
     document.getElementById('music-volume')?.addEventListener('input', e => this.sound.setMusicVolume(e.target.valueAsNumber / 100));
 
     this.greetingEl.addEventListener('click', () => this._beginEditGreeting());
