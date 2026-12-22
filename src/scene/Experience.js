@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { THEMES, QUALITY_PRESETS } from '../config/themes.js';
+import { advanceScatter, frameSeconds } from './ShowTiming.js';
+import { autoPlan, fitRenderSize, FrameBudget } from './AdaptiveQuality.js';
+import { createLandscape } from './SnowLandscape.js';
+import { COMPOSITE_FS } from './WinterNight.js';
 import { TreeParticles } from './TreeParticles.js';
 import { RibbonMesh } from './RibbonMesh.js';
 import { SparkBurst } from './SparkBurst.js';
@@ -19,14 +23,19 @@ void main() {
 }
 `;
 
+// 降采样时同时提取高光、横向模糊，省掉一次整屏绘制和一次渲染目标切换。
 const EXTRACT_FS = /* glsl */ `
 uniform sampler2D u_scene;
 uniform float u_threshold;
+uniform vec2 u_step;
 varying vec2 vUv;
-
+vec3 highlight(vec2 uv) {
+  return max(texture2D(u_scene, uv).rgb - u_threshold, vec3(0.0));
+}
 void main() {
-  vec3 c = texture2D(u_scene, vUv).rgb;
-  gl_FragColor = vec4(max(c - vec3(u_threshold), vec3(0.0)), 1.0);
+  vec3 c = highlight(vUv) * 0.294;
+  c += (highlight(vUv + u_step) + highlight(vUv - u_step)) * 0.353;
+  gl_FragColor = vec4(c, 1.0);
 }
 `;
 
@@ -42,38 +51,6 @@ void main() {
   c += texture2D(u_tex, vUv + u_step * 3.2307692).rgb * 0.0702703;
   c += texture2D(u_tex, vUv - u_step * 3.2307692).rgb * 0.0702703;
   gl_FragColor = vec4(c, 1.0);
-}
-`;
-
-const COMPOSITE_FS = /* glsl */ `
-uniform sampler2D u_scene;
-uniform sampler2D u_bloom;
-uniform float u_bloomStrength;
-uniform float u_exposure;
-uniform float u_aspect;
-uniform vec3 u_skyBase;
-uniform vec3 u_skyGlow;
-uniform vec3 u_floorHaze;
-uniform float u_time;
-varying vec2 vUv;
-
-void main() {
-  vec3 hdr = texture2D(u_scene, vUv).rgb
-           + texture2D(u_bloom, vUv).rgb * u_bloomStrength;
-  vec3 color = vec3(1.0) - exp(-max(hdr, vec3(0.0)) * u_exposure);
-  color = pow(color, vec3(1.04));
-
-  vec2 uv = (vUv - 0.5) * vec2(u_aspect, 1.0);
-  vec3 sky = u_skyBase + u_skyGlow * exp(-dot(uv, uv) * 1.3);
-  vec2 floorCloud = uv - vec2(0.0, -0.34);
-  float haze = exp(-((floorCloud.x * floorCloud.x) / 0.21 + (floorCloud.y * floorCloud.y) / 0.045));
-  sky += u_floorHaze * haze;
-
-  float vig = 1.0 - 0.24 * smoothstep(0.28, 1.32, length(uv));
-  vec3 finalCol = (color + sky) * vig;
-  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + fract(u_time * 13.7) * 64.0, vec2(0.06711056, 0.00583715))));
-  finalCol += (ign - 0.5) * (1.35 / 255.0);
-  gl_FragColor = vec4(max(finalCol, vec3(0.0)), 1.0);
 }
 `;
 
@@ -99,9 +76,10 @@ export class Experience {
 
     this.mobile =
       window.matchMedia('(pointer: coarse)').matches ||
-      Math.min(window.innerWidth, window.innerHeight) < 650;
+      window.innerWidth < 650;
 
-    this.quality = 'medium';
+    this.quality = 'auto';
+    this.budget = new FrameBudget(this.mobile);
     this.themeId = 'classicEmerald';
     this.targetTheme = THEMES[this.themeId];
 
@@ -127,26 +105,15 @@ export class Experience {
     this.scatterFactor = 0;
     this.countdownElapsed = null;
     this.fireworkCountdown = false;
-    this.autoRotate = true;
+    this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.autoRotate = !this.reducedMotion;
 
-    this.introDuration = 3.6;
-    this.introElapsed = 0;
-    this.introProgress = 0;
-    this.introStarBurstDone = false;
-    this.introUiRevealed = false;
-    this.introCompleted = false;
-
-    const baseDist = this._defaultDistance();
-    this.yaw = -Math.PI * 0.85;
-    this.pitch = 0.20;
-    this.distance = baseDist * 1.22;
-    this.targetYaw = -Math.PI / 2;
-    this.targetPitch = 0.36;
-    this.targetDistance = baseDist;
+    this.introDuration = this.reducedMotion ? 0.01 : 3.35;
+    this._resetIntro();
     this.lastPortrait = this._isPortraitPhone();
 
     this.elapsed = 0;
-    this.lastTs = 0;
+    this.lastTs = null;
     this.active = true;
     this.rafId = 0;
     this.renderW = 0;
@@ -179,7 +146,6 @@ export class Experience {
     this._initPostprocessing();
     this._bindEvents();
     this.setQuality(this.quality);
-    this._resize();
     this._startLoop();
   }
 
@@ -244,7 +210,8 @@ export class Experience {
     this.extractMat = new THREE.ShaderMaterial({
       uniforms: {
         u_scene: { value: null },
-        u_threshold: { value: 0.56 },
+        u_threshold: { value: 0.32 },
+        u_step: { value: new THREE.Vector2(0, 0) },
       },
       vertexShader: QUAD_VS,
       fragmentShader: EXTRACT_FS,
@@ -267,7 +234,16 @@ export class Experience {
       uniforms: {
         u_scene: { value: null },
         u_bloom: { value: null },
-        u_bloomStrength: { value: 0.44 },
+        u_bloomStrength: { value: 0.62 },
+        u_scenery: { value: null },
+        u_skyTime: { value: 0 },
+        u_light: { value: new THREE.Vector3() },
+        u_waterLevel: { value: 0.24 },
+        u_starY: { value: 0.87 },
+        u_starVisibility: { value: 0 },
+        u_treeVisibility: { value: 0 },
+        u_scatter: { value: 0 },
+        u_intro: { value: 0 },
         u_exposure: { value: 0.92 },
         u_aspect: { value: 1.0 },
         u_skyBase: { value: new THREE.Vector3(...this.targetTheme.skyBase) },
@@ -315,7 +291,9 @@ export class Experience {
 
     this.mainTarget = this._makeRenderTarget(w, h, supportsHalf);
     this.bloomA = this._makeRenderTarget(Math.max(1, w >> 2), Math.max(1, h >> 2), supportsHalf);
-    this.bloomB = this._makeRenderTarget(Math.max(1, w >> 2), Math.max(1, h >> 2), supportsHalf);
+    this.bloomB = this._makeRenderTarget(this.bloomA.width, this.bloomA.height, supportsHalf);
+    this.extractMat.uniforms.u_step.value.set(1.42 / this.bloomA.width, 0);
+    this.blurMat.uniforms.u_step.value.set(0, 1 / this.bloomA.height);
     this.bloomReady = true;
   }
 
@@ -326,24 +304,19 @@ export class Experience {
       mode: this.mode,
       theme: this.targetTheme.name,
       fps: this.currentFps,
+      resolution: this.renderW + ' × ' + this.renderH,
     });
   }
 
   setQuality(qualityId) {
     const preset = QUALITY_PRESETS[qualityId] || QUALITY_PRESETS.medium;
-    this.quality = preset.id;
+    this.quality = qualityId === 'auto' ? 'auto' : preset.id;
+    this.budget = new FrameBudget(this.mobile);
     const scale = this.mobile ? preset.scaleMobile : preset.scaleDesktop;
     const t0 = performance.now();
-    const count = this.treeParticles.rebuild(scale, preset.sizeBoost);
-    const ms = Math.round(performance.now() - t0);
+    if (this.treeParticles.qualityScale !== scale) this.treeParticles.rebuild(scale, preset.sizeBoost);
     this._resize();
-    this.onStatus({
-      count,
-      ms,
-      mode: this.mode,
-      theme: this.targetTheme.name,
-      fps: this.currentFps,
-    });
+    this._emitStatus(Math.round(performance.now() - t0));
   }
 
   setTheme(themeId) {
@@ -382,8 +355,13 @@ export class Experience {
     this.countdownReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  startPhotoFireworks() {
+  startPhotoFireworks({ afterBlessing = false } = {}) {
     const photos = this.photoWall.items.map((item) => item.dataUrl).filter(Boolean);
+    if (afterBlessing && !photos.length) {
+      // 纯文字祝福已放过一次烟花，直接进入星云，避免再倒计时并重复播放。
+      this.setMode('SCATTER');
+      return false;
+    }
     this.setMode('TREE');
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.fireworkCountdown = this.photoFireworks.start(photos, reducedMotion, this.mobile);
@@ -498,26 +476,33 @@ export class Experience {
   resetView() {
     this.focusedPhotoId = null;
     this.targetYaw = -Math.PI / 2;
-    this.targetPitch = 0.36;
+    this.targetPitch = 0.09;
     this.targetDistance = this._defaultDistance();
     this.setMode('TREE');
   }
 
-  replayIntro() {
-    this.focusedPhotoId = null;
-    this.setMode('TREE');
+  _resetIntro() {
     this.introElapsed = 0;
     this.introProgress = 0;
     this.introStarBurstDone = false;
     this.introUiRevealed = false;
     this.introCompleted = false;
+
     const baseDist = this._defaultDistance();
-    this.yaw = -Math.PI * 0.85;
-    this.pitch = 0.20;
-    this.distance = baseDist * 1.22;
+    this.yaw = this.reducedMotion ? -Math.PI / 2 : -Math.PI * 0.70;
+    this.pitch = this.reducedMotion ? 0.09 : 0.18;
+    this.distance = baseDist * (this.reducedMotion ? 1 : 1.12);
     this.targetYaw = -Math.PI / 2;
-    this.targetPitch = 0.36;
+    this.targetPitch = 0.09;
     this.targetDistance = baseDist;
+  }
+
+  replayIntro() {
+    this.focusedPhotoId = null;
+    this.setMode('TREE');
+    this.scatterFactor = 0;
+    this.treeParticles.uniforms.u_pulseStrength.value = 0;
+    this._resetIntro();
     this.onIntroStart();
   }
 
@@ -784,34 +769,56 @@ export class Experience {
     );
 
     const cu = this.compositeMat.uniforms;
+    cu.u_skyTime.value = this.reducedMotion ? 0 : this.elapsed;
+    cu.u_light.value.copy(this.lerpState.ribbonColor).normalize();
     cu.u_skyBase.value.copy(this.lerpState.skyBase);
     cu.u_skyGlow.value.copy(this.lerpState.skyGlow);
     cu.u_floorHaze.value.copy(this.lerpState.floorHaze);
   }
 
   _updateCamera(frameTree = true) {
-    const cp = Math.cos(this.pitch);
-    const sp = Math.sin(this.pitch);
+    const scatter = THREE.MathUtils.smoothstep(this.scatterFactor, 0, 1);
+    const pitch = this.pitch + 0.45 * scatter;
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
     const cy = Math.cos(this.yaw);
     const sy = Math.sin(this.yaw);
 
-    const targetY = this._isPortraitPhone() ? 5.15 : 4.25;
-    const wide = frameTree && !this.mobile && window.innerWidth > 820
-      ? clamp((this.camera.aspect - 1.1) / 0.45, 0, 1)
-      : 0;
-    const distance = this.distance / (1 + 0.12 * wide * (1 - this.scatterFactor));
+    const portrait = 1 - THREE.MathUtils.smoothstep(this.camera.aspect, 1, 1.23);
+    const targetY = THREE.MathUtils.lerp(4.22 + portrait * 0.98, 5.1, scatter);
+    // 聚拢时按屏幕宽度容纳树裙，切到画廊时恢复照片的原始视距。
+    const framed = Math.max(18.0 + portrait * 6.7, 10.8 / this.camera.aspect);
+    const zoom = frameTree ? THREE.MathUtils.lerp(framed / this._defaultDistance(), 1, scatter) : 1;
+    const distance = this.distance * zoom;
     this.camera.position.set(
       distance * cp * cy,
       targetY + distance * sp,
       distance * cp * sy
     );
     this.camera.lookAt(0, targetY, 0);
+
+    // 投影树脚和星顶，拖拽、缩放及海报截帧时，光晕和反射锚点随之移动。
+    const u = this.compositeMat.uniforms;
+    const projectY = (y) => 0.5 + 0.5 * this.camera.projectionMatrix.elements[5]
+      * cp * (y - targetY) / (distance - sp * (y - targetY));
+    u.u_waterLevel.value = projectY(0);
+    u.u_starY.value = projectY(9.93);
+    u.u_scatter.value = scatter;
+    u.u_intro.value = this.introProgress;
+    const visible = frameTree && this.photoFireworks.hasPhotos && !this.fireworkCountdown ? 0 : 1;
+    const light = visible * (1 - scatter);
+    u.u_treeVisibility.value = light * this.treeParticles.starUniforms.u_countdownVisibility.value
+      * THREE.MathUtils.smoothstep(this.introProgress, 0, 0.35)
+      * (1 - THREE.MathUtils.smoothstep(this.pitch, 0.25, 0.55));
+    u.u_starVisibility.value = light * THREE.MathUtils.smoothstep(this.introProgress, 0.70, 0.81)
+      * this.treeParticles.starUniforms.u_countdownVisibility.value;
   }
 
   setGesturePerformanceMode(active) {
     const next = Boolean(active);
     if (this.gesturePerformanceMode === next) return;
     this.gesturePerformanceMode = next;
+    this.budget.reset();
     this._resize();
   }
 
@@ -819,19 +826,22 @@ export class Experience {
     const cssW = Math.max(1, this.canvas.clientWidth || window.innerWidth);
     const cssH = Math.max(1, this.canvas.clientHeight || window.innerHeight);
 
-    const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
-    let dpr = Math.min(window.devicePixelRatio || 1, this.mobile ? Math.min(1.2, preset.maxDpr) : preset.maxDpr);
-    let maxDim = this.mobile ? 960 : preset.maxDim;
-    if (this.gesturePerformanceMode) {
-      dpr = Math.min(dpr, this.mobile ? 0.95 : 1.15);
-      maxDim = Math.min(maxDim, this.mobile ? 760 : 1280);
+    const aspect = cssW / cssH;
+    if (this.landscapeAspect !== aspect) {
+      this.landscapeAspect = aspect;
+      const scenery = this.compositeMat.uniforms.u_scenery;
+      scenery.value?.dispose();
+      scenery.value = createLandscape(aspect);
     }
 
-    let w = Math.max(1, Math.round(cssW * dpr));
-    let h = Math.max(1, Math.round(cssH * dpr));
-    const capScale = Math.min(1, maxDim / Math.max(w, h));
-    w = Math.max(1, Math.round(w * capScale));
-    h = Math.max(1, Math.round(h * capScale));
+    const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
+    const auto = this.quality === 'auto';
+    const dpr = Math.min(window.devicePixelRatio || 1, preset.maxDpr);
+    let plan = { maxSide: this.gesturePerformanceMode ? Math.min(1280, preset.maxDim) : preset.maxDim, particles: 1 };
+    if (auto) plan = autoPlan(this.budget.level, this.gesturePerformanceMode);
+    if (preset.id === 'low') plan = { ...autoPlan(0, false), particles: 0.5 };
+    const [w, h] = fitRenderSize(cssW, cssH, dpr, plan);
+    this.treeParticles.setDrawFraction(plan.particles);
 
     const portrait = this._isPortraitPhone();
     if (portrait !== this.lastPortrait) {
@@ -864,35 +874,27 @@ export class Experience {
     this.renderer.render(this.scene, this.camera);
 
     if (this.bloomReady) {
-      // 2. 高亮提取 -> bloomA (1/4 分辨率)
+      // 2. 横向高光 -> bloomA（1/4 分辨率）
       this.extractMat.uniforms.u_scene.value = this.mainTarget.texture;
       this.quadMesh.material = this.extractMat;
       this.renderer.setRenderTarget(this.bloomA);
-      this.renderer.clear(true, false, false);
       this.renderer.render(this.postScene, this.postCamera);
 
-      // 3. 水平 5-tap 高斯模糊 -> bloomB
+      // 3. 纵向模糊 -> bloomB
       this.blurMat.uniforms.u_tex.value = this.bloomA.texture;
-      this.blurMat.uniforms.u_step.value.set(1.0 / this.bloomA.width, 0);
       this.quadMesh.material = this.blurMat;
       this.renderer.setRenderTarget(this.bloomB);
       this.renderer.render(this.postScene, this.postCamera);
-
-      // 4. 垂直 5-tap 高斯模糊 -> bloomA
-      this.blurMat.uniforms.u_tex.value = this.bloomB.texture;
-      this.blurMat.uniforms.u_step.value.set(0, 1.0 / this.bloomB.height);
-      this.renderer.setRenderTarget(this.bloomA);
-      this.renderer.render(this.postScene, this.postCamera);
     }
 
-    // 5. 最终合成色调映射与宇宙薄雾 -> 屏幕
+    // 4. 最终合成色调映射与宇宙薄雾 -> 屏幕
     this.compositeMat.uniforms.u_scene.value = this.mainTarget.texture;
-    this.compositeMat.uniforms.u_bloom.value = this.bloomReady ? this.bloomA.texture : this.mainTarget.texture;
+    this.compositeMat.uniforms.u_bloom.value = this.bloomReady ? this.bloomB.texture : this.mainTarget.texture;
     this.quadMesh.material = this.compositeMat;
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.postScene, this.postCamera);
 
-    // 6. 独立渲染 3D 照片挂件（绕过 Bloom 与色调映射，树形态下完全跳过零开销）
+    // 5. 独立渲染 3D 照片挂件（绕过 Bloom 与色调映射，树形态下完全跳过零开销）
     if (!hideTree && this.photoWall.shouldRender()) {
       this.renderer.clearDepth();
       this.renderer.render(this.photoScene, this.camera);
@@ -925,11 +927,18 @@ export class Experience {
   }
 
   _bindEvents() {
-    this._onResize = () => this._resize();
+    // 合并车机操作栏伸缩或分屏拖动引发的连续 resize。
+    this._onResize = () => {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = setTimeout(() => this._resize(), 120);
+    };
     window.addEventListener('resize', this._onResize);
 
     this._onVisibility = () => {
-      this.lastTs = 0;
+      this.budget.reset();
+      this.fpsFrames = 0;
+      this.fpsWindowStart = performance.now();
+      this.lastTs = null;
     };
     document.addEventListener('visibilitychange', this._onVisibility);
 
@@ -1016,7 +1025,7 @@ export class Experience {
         }
       }
       if (e.type === 'pointerup' && meta && !meta.moved && ms < 320) {
-        this.onCanvasTap();
+        this.onCanvasTap(e);
         let handled = false;
         if (
           this.photoWall.shouldRender() &&
@@ -1059,9 +1068,13 @@ export class Experience {
       if (!this.active) return;
       this.rafId = requestAnimationFrame(tick);
 
-      const dt = this.lastTs ? Math.min((now - this.lastTs) / 1000, 0.08) : 0.016;
+      if (document.hidden || (this.lastTs != null && now - this.lastTs < 13)) return;
+      const dt = frameSeconds(now, this.lastTs);
       this.lastTs = now;
       this.elapsed += dt;
+      if (this.quality === 'auto' && this.introCompleted && this.budget.sample(dt, this.gesturePerformanceMode)) {
+        this._resize();
+      }
       if (this.elapsed >= this.photoReleaseAt) this.exitFocus();
 
       // 开场生长动画推进
@@ -1069,13 +1082,13 @@ export class Experience {
         this.introElapsed += dt;
         this.introProgress = Math.min(1, this.introElapsed / this.introDuration);
 
-        if (!this.introStarBurstDone && this.introProgress >= 0.74) {
+        if (!this.introStarBurstDone && this.introProgress >= 0.78 && !this.reducedMotion) {
           this.introStarBurstDone = true;
           this.sparkBurst.trigger(this._crownVec, this.targetTheme.sparkColors);
           this.treeParticles.triggerPulse(this._crownVec);
           if (this.mode === 'TREE') this.onStarLight();
         }
-        if (!this.introUiRevealed && this.introProgress >= 0.72) {
+        if (!this.introUiRevealed && this.introProgress >= 0.12) {
           this.introUiRevealed = true;
           this.onIntroReveal();
         }
@@ -1086,11 +1099,11 @@ export class Experience {
       }
 
       if (!this.dragging.size && !this._handDetected && this.autoRotate && this.mode !== 'FOCUS' && !this.hoveredPhotoId) {
-        const rotSpeed = this.mode === 'SCATTER' ? 0.045 : 0.08;
+        const rotSpeed = this.mode === 'SCATTER' ? 0.062 : 0.108;
         this.targetYaw += dt * rotSpeed;
       }
 
-      const camDamp = 1 - Math.exp(-dt * (this.introProgress < 0.9 ? 3.2 : 11.0));
+      const camDamp = 1 - Math.exp(-dt * (this.introProgress < 0.9 ? 1.55 : 11.0));
       this.yaw += (this.targetYaw - this.yaw) * camDamp;
       this.pitch += (this.targetPitch - this.pitch) * camDamp;
       this.distance += (this.targetDistance - this.distance) * camDamp;
@@ -1099,21 +1112,24 @@ export class Experience {
         this.mode === 'SCATTER' || (this.mode === 'FOCUS' && this.modeBeforeFocus === 'SCATTER')
           ? 1.0
           : 0.0;
-      this.scatterFactor += (targetScatter - this.scatterFactor) * (1 - Math.exp(-dt * 3.4));
+      this.scatterFactor = advanceScatter(this.scatterFactor, targetScatter, dt, this.reducedMotion);
       const treeReady = this.introCompleted && this.scatterFactor < 0.03;
       this._advanceCountdown(dt, treeReady);
       const showReady = treeReady && !this.fireworkCountdown;
       this.photoFireworks.update(dt, showReady, this.renderW, this.renderH, this.targetTheme.accent);
 
       this._lerpTheme(dt);
-      this._updateCamera();
 
       const pixelScale = (this.renderH * 0.5) / Math.tan((47 * Math.PI) / 360);
       this.compositeMat.uniforms.u_time.value = this.elapsed;
       this._updateTree(dt, pixelScale);
-      this.sparkBurst.update(dt, pixelScale);
-      for (const star of this.shootingStars) {
-        star.update(dt, this.camera, this.introProgress, this.lerpState.ribbonColor);
+      this._updateCamera();
+      // 火星的运动需要较小的积分步长，避免掉帧时瞬间坠落。
+      this.sparkBurst.update(Math.min(dt, 0.10), pixelScale);
+      if (!this.reducedMotion) {
+        for (const star of this.shootingStars) {
+          star.update(dt, this.camera, this.introProgress, this.lerpState.ribbonColor);
+        }
       }
       this.photoWall.update(
         dt,
@@ -1147,6 +1163,7 @@ export class Experience {
   dispose() {
     this.active = false;
     cancelAnimationFrame(this.rafId);
+    clearTimeout(this.resizeTimer);
     window.removeEventListener('resize', this._onResize);
     document.removeEventListener('visibilitychange', this._onVisibility);
     this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
@@ -1161,6 +1178,7 @@ export class Experience {
     this.bloomB?.dispose();
     this.extractMat.dispose();
     this.blurMat.dispose();
+    this.compositeMat.uniforms.u_scenery.value.dispose();
     this.compositeMat.dispose();
     this.quadMesh.geometry.dispose();
     this.treeParticles.dispose();

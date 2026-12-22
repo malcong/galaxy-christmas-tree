@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { RNG } from './Random.js';
 
 const TAU = Math.PI * 2;
 const HEIGHT = 9.5;
-const BOTTOM = 0.88;
-const TURNS = 4.85;
-const BASE_R = 3.72;
+const BOTTOM = 0.87;
+const TURNS = 4.15;
+const BASE_R = 3.86;
 const DIGIT_SAMPLES = 512;
 const DIGIT_PATHS = [
   'M -30 -42 C -13 -62 31 -57 28 -31 C 27 -15 12 -7 -7 -5 C 15 -8 37 1 35 24 C 32 53 -9 60 -33 41',
@@ -34,41 +35,6 @@ function createDigitTexture() {
   const texture = new THREE.DataTexture(data, DIGIT_SAMPLES, DIGIT_PATHS.length, THREE.RGBAFormat, THREE.FloatType);
   texture.needsUpdate = true;
   return texture;
-}
-
-/** 确定性伪随机数生成器（xorshift32 + Box-Muller 正态分布） */
-class RNG {
-  constructor(seed = 2026) {
-    this.s = seed | 0 || 1;
-  }
-  rand() {
-    let x = this.s;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    this.s = x;
-    return (x >>> 0) / 4294967296;
-  }
-  between(a, b) {
-    return a + (b - a) * this.rand();
-  }
-  int(n) {
-    return Math.floor(this.rand() * n);
-  }
-  normal(mean = 0, std = 1) {
-    const u1 = Math.max(1e-7, this.rand());
-    const u2 = this.rand();
-    return mean + std * Math.sqrt(-2 * Math.log(u1)) * Math.cos(TAU * u2);
-  }
-  pick(arr, weights) {
-    if (!weights) return arr[this.int(arr.length)];
-    let r = this.rand();
-    for (let i = 0; i < arr.length; i++) {
-      r -= weights[i];
-      if (r <= 0) return arr[i];
-    }
-    return arr[arr.length - 1];
-  }
 }
 
 export function helixPoint(t, shift = 0) {
@@ -136,7 +102,7 @@ attribute vec3 aColorSpec; // x: 主色调索引(0..4), y: 亮度增益, z: 辅�
 attribute float aSize;
 attribute float aPhase;
 attribute float aKind;
-attribute float aSpeed;
+attribute float aSpeed; // 丝带粒子 (1、2) 存储沿螺旋线的参数 t，其余粒子存储速度。
 
 out vec3 v_color;
 out float v_phase;
@@ -181,16 +147,11 @@ void main() {
     pTree.x += sin(u_time * 0.39 + aPhase) * 0.85;
     pTree.z += cos(u_time * 0.28 + aPhase * 0.81) * 0.48;
   } else if (kind == 1 || kind == 2 || kind == 3 || kind == 7 || kind == 8 || kind == 10 || kind == 11) {
-    float spin = u_time * ((pTree.y < 0.40) ? 0.014 : 0.065);
-    pTree.xz = rot2(pTree.xz, spin);
     float taper = clamp((9.50 - pTree.y) / 2.5, 0.0, 1.0);
     pTree.xz += 0.012 * taper * vec2(sin(u_time * 1.2 + aPhase), cos(u_time * 1.1 + aPhase));
-  } else if (kind == 0 || kind == 13 || kind == 14) {
-    pTree.xz = rot2(pTree.xz, u_time * 0.014);
-    if (kind == 14) {
-      pTree.y += 0.13 * sin(u_time * aSpeed + aPhase);
-      pTree.xz += 0.18 * vec2(sin(u_time * 0.19 + aPhase), cos(u_time * 0.17 + aPhase));
-    }
+  } else if (kind == 14) {
+    pTree.y += 0.13 * sin(u_time * aSpeed + aPhase);
+    pTree.xz += 0.18 * vec2(sin(u_time * 0.19 + aPhase), cos(u_time * 0.17 + aPhase));
   }
 
   // 2. 开场自底向上螺旋生长动画
@@ -201,8 +162,8 @@ void main() {
   if (u_intro < 0.999) {
     if (kind == 4 || kind == 5 || kind == 12) {
       introFade = smoothstep(0.0, 0.22, u_intro);
-    } else if (kind == 0 || kind == 6 || kind == 7 || kind == 13 || kind == 14) {
-      float floorP = smoothstep(0.0, 0.38, u_intro);
+    } else if (kind == 0 || kind == 6 || kind == 7 || kind == 14) {
+      float floorP = smoothstep(0.0, 0.26, u_intro);
       if (floorP <= 0.001) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;
@@ -212,19 +173,24 @@ void main() {
       introFade = floorP;
       introScale = mix(0.45, 1.0, floorP);
     } else {
-      float h = clamp((position.y - 0.5) / 9.2, 0.0, 1.0);
-      float front = smoothstep(0.14, 0.78, u_intro);
-      float appear = smoothstep(h - 0.07, h + 0.06, front * 1.07);
+      // 丝带沿参数曲线先行，松枝在它后方汇聚，错开同一圈粒子的起飞时间。
+      bool ribbon = kind == 1 || kind == 2;
+      float h = ribbon ? aSpeed : clamp((position.y - 0.5) / 9.2, 0.0, 1.0);
+      float front = smoothstep(0.025, 0.745, u_intro);
+      float appear = ribbon ? smoothstep(h - 0.022, h + 0.024, front + 0.025 * smoothstep(0.93, 1.0, front))
+        : smoothstep(h - 0.17, h + 0.12, front * 1.14 - 0.075 * sin(aPhase));
       if (appear <= 0.001) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;
         return;
       }
-      pTree.xz = rot2(pTree.xz * mix(1.42, 1.0, appear), (1.0 - appear) * 1.9);
-      pTree.y -= (1.0 - appear) * 0.35;
+      if (!ribbon) {
+        pTree.xz = rot2(pTree.xz * mix(1.55, 1.0, appear), (1.0 - appear) * 1.55);
+        pTree.y -= (1.0 - appear) * 0.8;
+      }
       introFade = appear;
       introScale = mix(0.35, 1.0, appear);
-      introLead = sin(appear * 3.14159265) * 1.35 * (1.0 - smoothstep(0.76, 0.92, u_intro));
+      introLead = sin(appear * 3.14159265) * (ribbon ? 2.4 : 0.54);
     }
   }
 
@@ -277,9 +243,11 @@ void main() {
     }
     vec3 pScatter = aScatterPos;
     if (kind != 4 && kind != 5 && kind != 12) {
-      float sSpin = u_time * 0.025 + aSpeed * 0.02;
-      pScatter.xz = rot2(pScatter.xz, sSpin);
-      pScatter.y += 0.18 * sin(u_time * 0.7 + aPhase);
+      pScatter.y += 0.13 * sin(u_time * 0.7 + aPhase);
+      pScatter.y -= 5.1;
+      pScatter.xy = rot2(pScatter.xy, -0.28);
+      pScatter.yz = rot2(pScatter.yz, 0.38);
+      pScatter.y += 5.1;
     } else if (kind == 5 || kind == 12) {
       pScatter.y = pTree.y;
       pScatter.xz = pTree.xz;
@@ -298,7 +266,7 @@ void main() {
     vec3 diff = p - u_pulseOrigin;
     float dist = length(diff);
     float waveRadius = u_pulseAge * 13.0;
-    float band = exp(-pow((dist - waveRadius) * 0.72, 2.0));
+    float band = exp(-pow(abs(dist - waveRadius) * 0.72, 2.0));
     float env = exp(-u_pulseAge * 1.45) * u_pulseStrength;
     float wave = band * env;
     vec3 pushDir = dist > 0.001 ? diff / dist : vec3(0.0, 1.0, 0.0);
@@ -308,27 +276,33 @@ void main() {
 
   // 4b. 丝带粒子同步流光脉冲
   if ((kind == 1 || kind == 2) && u_intro > 0.85 && morph < 0.85) {
-    float hNorm = clamp((pTree.y - 0.55) / 9.2, 0.0, 1.0);
+    float hNorm = aSpeed;
     float c1 = fract(u_time * 0.155);
     float c2 = fract(u_time * 0.155 + 0.5);
     float d1 = hNorm - c1;
     if (d1 > 0.5) d1 -= 1.0; else if (d1 < -0.5) d1 += 1.0;
     float d2 = hNorm - c2;
     if (d2 > 0.5) d2 -= 1.0; else if (d2 < -0.5) d2 += 1.0;
-    float w1 = exp(-pow(d1 * (d1 > 0.0 ? 28.0 : 10.5), 2.0));
-    float w2 = exp(-pow(d2 * (d2 > 0.0 ? 28.0 : 10.5), 2.0)) * 0.65;
+    float w1 = exp(-pow(abs(d1) * (d1 > 0.0 ? 28.0 : 10.5), 2.0));
+    float w2 = exp(-pow(abs(d2) * (d2 > 0.0 ? 28.0 : 10.5), 2.0)) * 0.65;
     float cometBoost = (w1 + w2) * smoothstep(0.85, 1.0, u_intro) * (1.0 - smoothstep(0.15, 0.85, morph));
     v_rippleBoost += cometBoost * (kind == 2 ? 0.92 : 0.52);
   }
 
   vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+  bool surface = kind == 0 || kind == 7 || (kind == 10 && position.y < 0.4);
+  if (surface) {
+    // 将水面光纹压成浅椭圆，抬高镜头或散开时平滑恢复透视。
+    float flattening = (1.0 - morph) * (1.0 - smoothstep(0.16, 0.60, abs(modelViewMatrix[1].z)));
+    float axisDepth = modelViewMatrix[3].z + modelViewMatrix[1].z * p.y;
+    mvPos.z = mix(mvPos.z, axisDepth, 0.89 * flattening);
+  }
   vec4 clip = projectionMatrix * mvPos;
   gl_Position = clip;
 
   float sz = aSize * u_pixelScale * u_sizeBoost * introScale / max(clip.w, 0.1);
   if (kind == 6) sz *= 1.0 + 0.11 * sin(u_time * 3.4 + aPhase);
   else if (kind == 0) sz *= 1.36;
-  else if (kind == 13) sz *= 1.15;
   else if (kind == 1) sz *= 1.12;
   else if (kind == 5) sz *= 1.25;
 
@@ -337,9 +311,8 @@ void main() {
   float maxSize = (kind == 6) ? 96.0
     : ((kind == 12) ? 52.0
     : ((kind == 5) ? 16.0
-    : ((kind == 13) ? 10.0
-    : ((kind == 11 || kind == 10) ? 24.0
-    : ((kind == 4 || kind == 7) ? 9.0 : 12.0)))));
+    : ((kind == 11 || kind == 10) ? 55.0
+    : ((kind == 4 || kind == 7) ? 9.0 : 12.0))));
   gl_PointSize = clamp(sz, 1.5, maxSize);
 
   vec3 col = resolveRoleColor(aColorSpec.x, aColorSpec.z, p.y) * aColorSpec.y * introFade;
@@ -348,10 +321,22 @@ void main() {
   vec4 axisClip = projectionMatrix * vec4(modelViewMatrix[3].xyz + modelViewMatrix[1].xyz * p.y, 1.0);
   float facing = clamp((axisClip.w - clip.w) / max(length(p.xz), 0.05), -1.0, 1.0);
 
-  if (kind == 1 || kind == 2 || kind == 8) {
-    col *= mix(0.48 + 0.52 * smoothstep(-0.65, 0.65, facing), 1.0, morph * 0.65);
-  } else if (kind == 3 || kind == 11) {
-    col *= mix(0.78 + 0.22 * smoothstep(-0.65, 0.65, facing), 1.0, morph * 0.65);
+  if (treeBody) {
+    float faceLight = smoothstep(-0.56, 0.54, facing);
+    float back = (kind == 8 || kind == 3) ? 0.24 : 0.06;
+    col *= mix(mix(back, 1.0, faceLight), 1.0, morph);
+    if (kind == 8) col *= 1.52;
+    if (kind == 3) col *= 0.42;
+  }
+  if (kind == 4 || kind == 5 || kind == 12) {
+    col = mix(col, vec3(1.4, 1.83, 2.25) * introFade, 0.63);
+    col *= kind == 4 ? 0.57 : 0.78;
+  }
+  if (morph > 0.0 && kind != 4 && kind != 5 && kind != 12) {
+    float band = 0.5 + 0.5 * cos(0.70 * length(aScatterPos.xz) + aPhase * 0.35);
+    vec3 stars = mix(vec3(0.28, 0.54, 1.00), u_palette[0] * 0.55, band);
+    col = mix(col, col * 0.27 + stars * aColorSpec.y * 1.62, morph);
+    gl_PointSize *= 1.0 + (kind == 8 ? 0.28 : 0.05) * morph;
   }
 
   // 大气透视：远端粒子略暗并向主题夜空色调融合，增强空间纵深感
@@ -360,11 +345,12 @@ void main() {
     float depthAtten = mix(1.12, 0.72, depthNorm);
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
     vec3 atmoTint = vec3(luma) * 0.82 + u_skyAtmo * 14.0;
-    col = mix(col, atmoTint, depthNorm * 0.22) * depthAtten;
+    col = mix(col, atmoTint, depthNorm * 0.11) * depthAtten;
   }
 
-  // 保留树脚内六圈光纹，外盘和画面底缘的星尘柔和渐暗。
-  if (kind == 0 || kind == 13 || kind == 14 || kind == 7 || (kind == 10 && position.y < 0.4)) {
+  if (surface) {
+    float wave = sin(u_time * 1.8 - length(position.xz) * 1.15);
+    col *= 1.0 + pow(0.5 + 0.5 * wave, 7.0) * (1.0 - morph);
     float outer = smoothstep(6.8, 13.0, length(position.xz));
     float foreground = smoothstep(0.35, 1.0, -clip.y / max(clip.w, 0.1));
     col *= 1.0 - outer * (0.32 + 0.14 * foreground) * (1.0 - morph);
@@ -408,15 +394,14 @@ void main() {
   float pulse = 0.84 + 0.16 * sin(u_time * (1.5 + v_speed) + v_phase * 7.2);
 
   // 高占比圆点粒子的快速合并路径（避免深层分支发散）
-  if (v_kind <= 3 || v_kind == 8 || v_kind == 13 || v_kind == 14) {
+  if (v_kind <= 3 || v_kind == 8 || v_kind == 14) {
     float expK = (v_kind == 2) ? 18.0 : ((v_kind == 0) ? 15.0 : 13.0);
     float haloK = (v_kind == 8) ? 0.045 : ((v_kind == 1) ? 0.035 : 0.018);
     glow = 0.92 * exp(-rr * expK) + haloK * exp(-rr * 2.8);
-    if (v_kind == 1) gain = 0.34;
+    if (v_kind == 1) gain = 0.45;
     else if (v_kind == 2) gain = 0.38;
     else if (v_kind == 3) gain = 0.42;
-    else if (v_kind == 8) gain = 0.33;
-    else if (v_kind == 13) gain = 0.72;
+    else if (v_kind == 8) gain = 0.43;
     else if (v_kind == 14) gain = 0.76;
   } else if (v_kind == 4) {
     glow = 0.90 * exp(-rr * 12.0) + 0.018 * exp(-rr * 3.0);
@@ -433,21 +418,21 @@ void main() {
     float sharp = (v_kind == 10) ? 30.0 : 24.0;
     float crossRay = exp(-abs(p.x) * sharp) * exp(-abs(p.y) * 2.6)
                    + exp(-abs(p.y) * sharp) * exp(-abs(p.x) * 2.6);
-    glow = 1.05 * exp(-rr * (v_kind == 10 ? 35.0 : 25.0)) + (v_kind == 10 ? 0.20 : 0.075) * crossRay;
+    glow = 1.05 * exp(-rr * (v_kind == 10 ? 72.0 : 25.0)) + (v_kind == 10 ? 0.75 : 0.075) * crossRay;
     if (v_kind == 10) {
-      pulse = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(u_time * (1.4 + v_speed) + v_phase), 5.0);
+      pulse = 0.22 + 0.88 * pow(0.5 + 0.5 * sin(u_time * (1.4 + v_speed) + v_phase), 5.0);
       gain = 1.12;
     } else {
       gain = 0.88;
     }
   } else if (v_kind == 11) {
-    glow = 0.95 * exp(-rr * 9.0) + 0.07 * exp(-rr * 2.7);
+    glow = 0.95 * exp(-rr * 12.0) + 0.041 * exp(-rr * 3.0);
     pulse = 0.80 + 0.20 * sin(u_time * (1.1 + v_speed) + v_phase);
     gain = 0.80;
   } else if (v_kind == 12) {
     glow = 0.25 * (1.0 - smoothstep(0.55, 1.0, sqrt(rr))) + 0.18 * exp(-rr * 3.0);
     pulse = 0.95 + 0.05 * sin(u_time * 1.3 + v_phase);
-    gain = 0.45;
+    gain = 0.24;
   } else {
     glow = 0.95 * exp(-rr * 7.0) + 0.025 * exp(-rr * 2.0);
     pulse = 0.95 + 0.05 * sin(u_time * 1.3 + v_phase);
@@ -456,7 +441,8 @@ void main() {
 
   vec3 emission = v_color * glow;
   if (v_kind == 11) {
-    emission += vec3(1.0, 0.94, 0.95) * 0.50 * exp(-rr * 40.0);
+    vec2 highlight = p + vec2(0.17, 0.18);
+    emission += v_color * 1.6 * exp(-dot(highlight, highlight) * 140.0);
   }
   if (v_rippleBoost > 0.01) {
     emission += (u_starCore * 0.12 + v_color * 0.72) * glow * v_rippleBoost;
@@ -491,7 +477,7 @@ void main() {
   float morph = smoothstep(0.0, 1.0, u_scatter);
   vec3 p = mix(position, vec3(0.0, ${STAR_SCATTER_HEIGHT}, 0.0), morph);
 
-  float starP = smoothstep(0.70, 0.92, u_intro) * u_countdownVisibility;
+  float starP = smoothstep(0.69, 0.83, u_intro) * u_countdownVisibility;
   v_flash = starP;
   if (starP <= 0.001) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -499,7 +485,7 @@ void main() {
     return;
   }
 
-  float pop = starP * (1.0 + 0.34 * sin(starP * 3.14159265));
+  float pop = starP * (1.0 + 0.53 * sin(starP * 3.14159265));
   vec4 clip = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   gl_Position = clip;
   float sz = 1.62 * ${STAR_UV_SCALE} * u_pixelScale * pop / max(clip.w, 0.1);
@@ -550,8 +536,12 @@ void main() {
   }
   float aa = max(fwidth(sd), 0.006);
   float coverage = 1.0 - smoothstep(-aa, aa, sd);
-  float center = exp(-dot(p, p) * 6.0);
-  vec3 body = mix(u_starBody, u_starCore, center) * coverage;
+  float center = exp(-dot(p, p) * 63.0);
+  // 十个切面交替反光，保留清晰的金边。
+  float slice = atan(p.x, p.y) * 5.0;
+  float facet = step(0.0, sin(slice)) * 0.4 + 0.24 * cos(slice * 0.4 + u_time * 0.72);
+  vec3 body = mix(u_starBody * (0.35 + facet), u_starCore, center);
+  body = (body + 0.66 * u_starCore * exp(-abs(sd) * 69.0)) * coverage;
 
   float r = length(p);
   float ang = atan(p.y, p.x);
@@ -562,9 +552,9 @@ void main() {
 
   float halo = exp(-max(sd, 0.0) * 7.0) * (1.0 - coverage) * 0.34;
   vec3 glow = (u_starBody * 0.36 + vec3(0.14)) * halo;
-  glow += (u_starCore * 0.11) * exp(-dot(p, p) * 3.0) * (1.0 - coverage);
-  glow += (u_starBody * 0.24 + u_starCore * 0.08) * (raysPrimary + raysSecondary);
-  glow += (u_starCore * 0.14 + u_starBody * 0.22) * flare;
+  glow += (u_starCore * 0.035) * exp(-dot(p, p) * 3.0) * (1.0 - coverage);
+  glow += (u_starBody * 0.12 + u_starCore * 0.03) * (raysPrimary + raysSecondary);
+  glow += (u_starCore * 0.055 + u_starBody * 0.08) * flare;
   glow *= edgeFade;
   float pulse = (0.96 + 0.04 * sin(u_time * 1.7)) * v_flash;
   fragColor = vec4((body + glow) * pulse, 1.0);
@@ -771,7 +761,7 @@ export class TreeParticles {
 
     // 点缀夜空与前景的大六瓣冰晶雪花
     const bigRng = new RNG(992026);
-    const bigCount = 19;
+    const bigCount = 13;
     const bigPos = new Float32Array(bigCount * 3);
     const bigSize = new Float32Array(bigCount);
     const bigPhase = new Float32Array(bigCount);
@@ -781,7 +771,7 @@ export class TreeParticles {
       bigPos[i * 3] = bigRng.between(-13.5, 13.5);
       bigPos[i * 3 + 1] = bigRng.between(-2.0, 21.5);
       bigPos[i * 3 + 2] = bigRng.between(-7.0, 10.5);
-      bigSize[i] = bigRng.between(0.76, 1.40);
+      bigSize[i] = bigRng.between(0.54, 1.02);
       bigPhase[i] = bigRng.between(0, TAU);
       bigSpeed[i] = bigRng.between(0.52, 0.98);
       bigSpin[i] = (bigRng.rand() < 0.5 ? -1 : 1) * bigRng.between(0.16, 0.40);
@@ -837,15 +827,13 @@ export class TreeParticles {
       if (kind === 4 || kind === 5 || kind === 12) {
         return [tx, ty, tz];
       }
-      const angle = Math.atan2(tz, tx) + rGen.normal(0, 0.65) + ty * 0.22;
-      const baseR =
-        kind === 0 || kind === 13 || kind === 14
-          ? rGen.between(6.5, 19.5)
-          : rGen.between(3.2, 13.8);
-      const phi = rGen.between(-0.68, 0.78);
-      const sy = 4.6 + Math.sin(phi) * baseR * 0.68 + rGen.normal(0, 0.45);
-      const horiz = Math.cos(phi) * baseR;
-      return [horiz * Math.cos(angle), sy, horiz * Math.sin(angle)];
+      // 三条对数旋臂，外侧稀薄，靠近恒星的核球更厚。
+      const radius = 0.32 + 14.8 * Math.pow(rGen.rand(), 0.90);
+      const inArm = rGen.rand() < 0.75;
+      const angle = rGen.int(3) * TAU / 3 + Math.log1p(radius) * 2.72
+        + rGen.normal(0, inArm ? 0.16 : 1.5);
+      const thick = 0.16 + Math.exp(-radius * 0.63) + radius * (inArm ? 0.026 : 0.14);
+      return [radius * Math.cos(angle), STAR_SCATTER_HEIGHT + rGen.normal(0, thick), radius * Math.sin(angle)];
     };
 
     const add = (x, y, z, role, gain, blend, size, kind, speed = 0, rGen = rng) => {
@@ -859,87 +847,53 @@ export class TreeParticles {
       speeds.push(speed);
     };
 
-    // 1. 银河底座 12 道波纹同心环
-    const rings = [2, 2.7, 3.5, 4.4, 5.4, 6.5, 7.7, 9, 10.4, 11.9, 13.5, 15.3];
-    const ringWeight = rings.map((r) => Math.pow(r, 0.8));
-    const ringSum = ringWeight.reduce((a, b) => a + b, 0);
-    const pickRing = () => {
-      let r = rng.rand() * ringSum;
-      for (let i = 0; i < rings.length; i++) {
-        r -= ringWeight[i];
-        if (r <= 0) return i;
-      }
-      return rings.length - 1;
-    };
-
-    for (let i = 0; i < n(65000); i++) {
-      const base = rings[pickRing()];
+    // 1. 水面不是均匀的光毯。内圈聚光，外圈只留一束束追逐的微光。
+    const rings = [1.55, 2.40, 3.60, 4.10, 4.32, 5.25, 6.95, 8.70];
+    for (let i = 0; i < n(37000); i++) {
+      const base = rng.pick(rings, [0.07, 0.08, 0.15, 0.22, 0.07, 0.16, 0.15, 0.10]);
       const a = rng.between(0, TAU);
-      let r =
-        base +
-        0.075 * Math.sin(3 * a + base * 0.8) +
-        0.04 * Math.sin(7 * a - base) +
-        rng.normal(0, 0.10 + base * 0.016);
-      const edge = smooth((r - 10.5) / 6.5);
-      r += 0.10 * Math.pow(Math.max(0, r - 10), 2);
-      const role = rng.pick([0, 1, 2], [0.46, 0.34, 0.20]);
-      const gain = rng.between(0.45, 0.95) * (1 - edge);
-      add(r * Math.cos(a), rng.normal(0.02, 0.04), r * Math.sin(a), role, gain, 0.25, rng.between(0.045, 0.095), 0);
+      const r = base + rng.normal(0, 0.028 + rng.rand() ** 4 * 0.22);
+      const density = 0.19 + 0.81 * Math.pow(0.5 + 0.5 * Math.sin(3 * a + 1.7 * base), 2);
+      const gain = density * (1 - 0.74 * smooth((base - 4) / 5));
+      add(r * Math.cos(a), rng.normal(0.02, 0.013), r * Math.sin(a),
+        rng.rand() < 0.84 ? 0 : 2, gain, 0, rng.between(0.044, 0.085), 0);
     }
 
-    // 2. 底座星云盘面与四条螺旋臂
-    for (let i = 0; i < n(48000); i++) {
-      let r = Math.sqrt(rng.between(4, 16.6 * 16.6));
+    // 2. 环间细尘和少数会闪烁的亮点。
+    for (let i = 0; i < n(23000); i++) {
+      const r = Math.sqrt(rng.between(1, 135));
       const a = rng.between(0, TAU);
-      const edge = smooth((r - 10.5) / 6.5);
-      r += 0.10 * Math.pow(Math.max(0, r - 10), 2);
-      const role = rng.pick([0, 1, 3], [0.44, 0.32, 0.24]);
-      const gain = rng.between(0.25, 0.72) * (1 - edge);
-      add(r * Math.cos(a), rng.normal(0.01, 0.05), r * Math.sin(a), role, gain, 0.18, rng.between(0.044, 0.096), 0);
+      const gain = rng.between(0.16, 0.80) * (1 - smooth((r - 4) / 8));
+      const role = rng.pick([0, 1, 2], [0.64, 0.15, 0.21]);
+      const bright = rng.rand() < 0.12;
+      add(r * Math.cos(a), rng.normal(0.045, 0.05), r * Math.sin(a), role, gain, 0.12,
+        bright ? rng.between(0.105, 0.19) : rng.between(0.042, 0.085), bright ? 7 : 0);
     }
 
-    for (let i = 0; i < n(24000); i++) {
-      const arm = rng.int(4);
-      let r = rng.between(2.5, 16);
-      const a = (arm * Math.PI) / 2 + r * 0.33 + rng.normal(0, 0.10);
-      const f = rng.between(0.28, 0.80) * (1 - smooth((r - 10.5) / 6.5));
-      r += 0.10 * Math.pow(Math.max(0, r - 10), 2);
-      const role = arm === 1 ? 1 : 0;
-      add(r * Math.cos(a), rng.normal(0.04, 0.035), r * Math.sin(a), role, f, 0.2, rng.between(0.05, 0.102), 0);
-    }
-
-    // 3. 底座星芒闪烁 + 中心光核
-    for (let i = 0; i < n(4200); i++) {
-      let r = Math.sqrt(rng.between(2.5 * 2.5, 16 * 16));
+    // 3. 从水心浮起的金色微尘。
+    for (let i = 0; i < n(1600); i++) {
+      const r = Math.abs(rng.normal(0.14, 0.15));
       const a = rng.between(0, TAU);
-      const fade = 1 - smooth((r - 10.5) / 6.5);
-      r += 0.10 * Math.pow(Math.max(0, r - 10), 2);
-      const role = rng.pick([4, 0, 1], [0.45, 0.29, 0.26]);
-      add(r * Math.cos(a), rng.between(0.03, 0.12), r * Math.sin(a), role, 1.15 * fade, 0.2, rng.between(0.094, 0.21), 7);
+      add(r * Math.cos(a), rng.between(0.02, 1.55), r * Math.sin(a), 0,
+        rng.between(0.45, 0.85), 0, rng.between(0.04, 0.09), 7);
     }
-
-    for (let i = 0; i < n(800); i++) {
-      const r = Math.abs(rng.normal(0.20, 0.11));
-      const a = rng.between(0, TAU);
-      add(r * Math.cos(a), rng.normal(0.4, 0.18), r * Math.sin(a), 0, rng.between(0.9, 1.25), 0.1, rng.between(0.055, 0.11), 7);
-    }
-    add(0, 0.35, 0, 0, 0.55, 0.0, 1.45, 6);
-    add(0, 0.39, 0, 0, 1.05, 0.2, 0.52, 6);
+    add(0, 0.14, 0, 0, 0.48, 0, 1.40, 6);
+    add(0, 0.25, 0, 0, 1.00, 0, 0.48, 6);
 
     // 4. 圣诞树主螺旋丝带粒子 (kind 1)
     for (let i = 0; i < n(50000); i++) {
       const t = sampleArcT(rng);
       const [r0, a0, y0] = helixPoint(t);
       const w = ribbonWidth(t);
-      const across = rng.between(-1, 1);
+      const across = clamp(rng.normal(0, 0.52), -1, 1);
       const meridian = across * w;
       const slope = (-0.9 * BASE_R) / (HEIGHT - BOTTOM) * Math.pow(Math.max(0.001, 1 - t), -0.1);
       const r = r0 + meridian * (-0.38) + rng.normal(0, 0.032 * Math.sqrt(1 - t) + 0.002);
       const a = a0 + rng.normal(0, 0.024);
       const y = y0 + meridian * (1.0 - slope * 0.04) + rng.normal(0, 0.025 * Math.sqrt(1 - t) + 0.002);
-      const role = rng.pick([1, 0, 2], [0.56, 0.28, 0.16]);
-      const gain = rng.between(0.48, 0.96) * (0.45 + 0.55 * smooth(t / 0.14));
-      add(r * Math.cos(a), y, r * Math.sin(a), role, gain, 0.25, rng.between(0.045, 0.095), 1);
+      const role = rng.pick([1, 0, 2], [0.09, 0.84, 0.07]);
+      const gain = rng.between(0.49, 1.18) * (0.4 + 0.6 * smooth(t / 0.06));
+      add(r * Math.cos(a), y, r * Math.sin(a), role, gain, 0.25, rng.between(0.045, 0.095), 1, t);
     }
 
     // 5. 螺旋亮边细丝 (kind 2)
@@ -951,20 +905,33 @@ export class TreeParticles {
       const r = r0 - across * w * 0.38 + rng.normal(0, 0.022 * Math.sqrt(1 - t) + 0.001);
       const y = y0 + across * w + rng.normal(0, 0.017 * Math.sqrt(1 - t) + 0.001);
       const gain = rng.between(0.85, 1.15) * (0.40 + 0.60 * smooth(t / 0.12));
-      add(r * Math.cos(a0), y, r * Math.sin(a0), 2, gain, 0.3, rng.between(0.048, 0.092), 2);
+      add(r * Math.cos(a0), y, r * Math.sin(a0), rng.rand() < 0.16 ? 2 : 0, gain, 0.3, rng.between(0.048, 0.092), 2, t);
     }
 
-    // 6. 垂落流苏粒子 (kind 8)
-    for (let i = 0; i < n(20000); i++) {
-      const t = sampleArcT(rng, 0, 0.94);
-      const [r0, a0, y0] = helixPoint(t);
-      const along = Math.pow(rng.rand(), 0.6);
-      const drop = (0.28 + 0.42 * (1 - t)) * along;
-      const r = r0 + drop * 0.20 + rng.normal(0, 0.12 * Math.sqrt(1 - t));
-      const a = a0 + rng.normal(0, 0.023);
-      const y = y0 - drop + rng.normal(0, 0.10 * Math.sqrt(1 - t));
-      const role = rng.pick([1, 3, 0], [0.45, 0.40, 0.15]);
-      add(r * Math.cos(a), y, r * Math.sin(a), role, rng.between(0.35, 0.85), 0.15, rng.between(0.042, 0.095), 8);
+    // 6. 逐层生长的松枝。每簇共享主枝方向，枝尖下垂，侧枝向两侧铺开。
+    for (let tier = 0; tier < 13; tier++) {
+      const h = tier / 13;
+      const reach = BASE_R * Math.pow(1 - h, 0.93);
+      const branches = Math.round(8 + 21 * (1 - h));
+      for (let j = 0; j < branches; j++) {
+        const angle = (j + tier * 0.38 + rng.between(-0.16, 0.16)) * TAU / branches;
+        const span = reach * rng.between(0.88, 1.06);
+        const tipY = 0.57 + 8.72 * h + rng.normal(0, 0.11);
+        const pitch = 1.32 - h * 0.58;
+        for (let k = 0; k < n(455 - 260 * h); k++) {
+          const along = Math.sqrt(rng.rand());
+          const side = rng.normal(0, 0.19 * (1 - along * 0.72));
+          const fan = span * (0.16 + 0.84 * along);
+          const y = tipY + pitch * (1 - along) ** 1.42
+            + 0.06 * Math.sin(along * 22 + angle) + rng.normal(0, 0.055 + 0.16 * (1 - along));
+          const a = angle + side + (along - 1) * 0.15;
+          const frost = along > 0.76 && rng.rand() < 0.065;
+          const role = frost ? 2 : rng.rand() < 0.54 ? 1 : 3;
+          add(fan * Math.cos(a), y, fan * Math.sin(a), role,
+            rng.between(0.22, 0.94) * (0.26 + 0.74 * along), 0,
+            rng.between(0.053, 0.125), 8);
+        }
+      }
     }
 
     // 7. 树冠顶部对称副螺旋亮纹
@@ -975,7 +942,7 @@ export class TreeParticles {
       const y = y0 + rng.between(-0.5, 0.5) * w;
       const r = r0 + rng.normal(0, 0.014 * Math.sqrt(1 - t));
       const gain = 0.85 * smooth((t - 0.81) / 0.075);
-      add(r * Math.cos(a0), y, r * Math.sin(a0), 0, gain, 0.25, rng.between(0.048, 0.087), 2);
+      add(r * Math.cos(a0), y, r * Math.sin(a0), 0, gain, 0.25, rng.between(0.048, 0.087), 2, t);
     }
 
     // 8. 树内体积填充 (kind 3)
@@ -984,7 +951,7 @@ export class TreeParticles {
       const [mr, , y] = helixPoint(t);
       const a = rng.between(0, TAU);
       const r = mr * Math.sqrt(rng.between(0.035, 1));
-      const role = rng.pick([1, 3, 0], [0.46, 0.38, 0.16]);
+      const role = rng.pick([1, 3, 0], [0.36, 0.48, 0.16]);
       add(r * Math.cos(a), y, r * Math.sin(a), role, rng.between(0.32, 0.82), 0.15, rng.between(0.04, 0.096), 3);
     }
 
@@ -993,9 +960,9 @@ export class TreeParticles {
       const t = Math.pow(rng.rand(), 1.45) * 0.93;
       const [mr, , y] = helixPoint(t);
       const a = rng.between(0, TAU);
-      const r = mr * Math.sqrt(rng.between(0.04, 0.96));
-      const role = rng.pick([2, 4, 1, 0], [0.33, 0.31, 0.28, 0.08]);
-      const sz = rng.rand() < 0.055 ? rng.between(0.34, 0.44) : rng.between(0.16, 0.33);
+      const r = mr * rng.between(0.74, 1.0);
+      const role = rng.pick([2, 4, 1, 0], [0.15, 0.21, 0.05, 0.59]);
+      const sz = rng.rand() < 0.16 ? rng.between(0.42, 0.52) : rng.between(0.145, 0.32);
       add(r * Math.cos(a), y, r * Math.sin(a), role, 1.15, 0.2, sz, 11, rng.between(0.15, 0.8));
     }
 
@@ -1006,18 +973,18 @@ export class TreeParticles {
       const r = mr * rng.between(0.45, 1.03);
       const a = rng.between(0, TAU);
       const role = rng.pick([2, 4, 0]);
-      add(r * Math.cos(a), y, r * Math.sin(a), role, 1.35, 0.25, rng.between(0.33, 0.60), 10, rng.between(0.2, 1.3));
+      add(r * Math.cos(a), y, r * Math.sin(a), role, 1.35, 0.25, rng.between(0.48, 0.96), 10, rng.between(0.2, 1.3));
     }
 
     for (let i = 0; i < n(140); i++) {
-      const r = rng.between(3.5, 15);
+      const r = rng.between(3, 8.5);
       const a = rng.between(0, TAU);
       const role = rng.pick([4, 0, 1], [0.45, 0.30, 0.25]);
       add(r * Math.cos(a), rng.between(0.05, 0.18), r * Math.sin(a), role, 1.2, 0.2, rng.between(0.24, 0.48), 10, rng.between(0.2, 1.2));
     }
 
     // 11. 遥远背景星辰 (kind 4)
-    for (let i = 0; i < n(14000); i++) {
+    for (let i = 0; i < n(9500); i++) {
       const role = rng.pick([0, 2, 1], [0.43, 0.32, 0.25]);
       add(
         rng.between(-45, 45),
@@ -1026,13 +993,13 @@ export class TreeParticles {
         role,
         rng.between(0.45, 1.15),
         0.15,
-        rng.between(0.09, 0.216),
+        rng.between(0.05, 0.17),
         4
       );
     }
 
     // 12. 飘落雪花 (kind 5) 与前景柔焦光斑 (kind 12)
-    for (let i = 0; i < n(3200); i++) {
+    for (let i = 0; i < n(1700); i++) {
       const role = rng.pick([0, 2, 1], [0.42, 0.32, 0.26]);
       add(
         rng.between(-18, 18),
@@ -1041,7 +1008,7 @@ export class TreeParticles {
         role,
         rng.between(0.68, 1.25),
         0.2,
-        rng.between(0.1125, 0.275),
+        rng.between(0.07, 0.19),
         5,
         rng.between(0.45, 1.15)
       );
@@ -1062,28 +1029,28 @@ export class TreeParticles {
       );
     }
 
-    // 13. 底座外圈补充星尘 (kind 13 / 14)
-    for (let i = 0; i < n(10000); i++) {
-      let r = Math.sqrt(extra.between(3.8 * 3.8, 16.5 * 16.5));
+    // 从水面随风扬起的星屑，远离树时逐渐稀疏。
+    for (let i = 0; i < n(7400); i++) {
+      const y = Math.min(10, -Math.log(1 - extra.rand()) * 2.25);
+      const r = 3.7 * (1 - y / 10) + extra.rand() ** 2 * 6;
       const a = extra.between(0, TAU);
-      const gain = extra.between(0.65, 1.15) * (1 - smooth((r - 10.5) / 6.5));
-      r += 0.10 * Math.pow(Math.max(0, r - 10), 2);
-      const role = extra.pick([4, 2, 1], [0.44, 0.30, 0.26]);
-      add(r * Math.cos(a), extra.between(0.025, 0.10), r * Math.sin(a), role, gain, 0.2, extra.between(0.105, 0.22), 13, 0, extra);
+      const gain = extra.between(0.15, 0.95) * (1 - smooth((r - 4) / 6));
+      add(r * Math.cos(a), y, r * Math.sin(a), extra.rand() < 0.8 ? 0 : 2,
+        gain, 0.18, extra.between(0.055, 0.142), 14, extra.between(0.25, 0.60), extra);
     }
 
-    for (let i = 0; i < n(4800); i++) {
-      const r = Math.sqrt(extra.between(7 * 7, 22 * 22));
-      const a = extra.between(0, TAU);
-      const y = -Math.log(Math.max(1e-7, extra.rand())) + 0.08;
-      const fade = (1 - smooth((r - 10) / 13)) * Math.exp(-y * 0.13);
-      const role = extra.pick([0, 2, 1], [0.45, 0.30, 0.25]);
-      add(r * Math.cos(a), y, r * Math.sin(a), role, fade * extra.between(0.38, 0.82), 0.15, extra.between(0.085, 0.205), 14, extra.between(0.2, 0.65), extra);
+    // 以四组交错索引均匀取样，同一份顶点缓冲可直接分档，保留每层枝条与每圈灯带。
+    const total = positions.length / 3;
+    const indices = total < 65535 ? new Uint16Array(total) : new Uint32Array(total);
+    let next = 0;
+    for (const start of [0, 2, 1, 3]) {
+      for (let i = start; i < total; i += 4) indices[next++] = i;
     }
-
-    this.particleCount = positions.length / 3 + 1;
-    this.uniforms.u_densityNormalizer.value = clamp(Math.pow(0.75 / qualityScale, 0.55), 0.75, 2.15);
-    this.uniforms.u_sizeBoost.value = sizeBoost;
+    if (this.geometry.index) this.geometry.dispose();
+    this.geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    this.qualityScale = qualityScale;
+    this.baseSizeBoost = sizeBoost;
+    this.setDrawFraction(1);
 
     this.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     this.geometry.setAttribute('aScatterPos', new THREE.Float32BufferAttribute(scatterPositions, 3));
@@ -1095,6 +1062,15 @@ export class TreeParticles {
     this.geometry.computeBoundingSphere();
 
     return this.particleCount;
+  }
+
+  setDrawFraction(fraction) {
+    const count = Math.ceil(this.geometry.index.count * fraction);
+    this.geometry.setDrawRange(0, count);
+    this.particleCount = count + 1;
+    const scale = this.qualityScale * fraction;
+    this.uniforms.u_densityNormalizer.value = clamp(Math.pow(0.75 / scale, 0.55), 0.75, 2.92);
+    this.uniforms.u_sizeBoost.value = this.baseSizeBoost * Math.pow(fraction, -0.16);
   }
 
   triggerPulse(worldPos) {
@@ -1158,7 +1134,7 @@ export class TreeParticles {
 
   starBodyDepthAtNDC(camera, ndcX, ndcY, width, height, hardwarePointLimit) {
     const u = this.starUniforms;
-    const reveal = smooth((u.u_intro.value - 0.70) / 0.22) * u.u_countdownVisibility.value;
+    const reveal = smooth((u.u_intro.value - 0.69) / 0.14) * u.u_countdownVisibility.value;
     if (reveal <= 0.001) return Infinity;
 
     const star = this._starHitPoint.fromBufferAttribute(this.starGeometry.getAttribute('position'), 0);
@@ -1169,7 +1145,7 @@ export class TreeParticles {
     if (depth < camera.near || depth > camera.far) return Infinity;
 
     star.applyMatrix4(camera.projectionMatrix);
-    const pop = reveal * (1 + 0.34 * Math.sin(Math.PI * reveal));
+    const pop = reveal * (1 + 0.53 * Math.sin(Math.PI * reveal));
     const pointSize = clamp(1.62 * STAR_UV_SCALE * u.u_pixelScale.value * pop / Math.max(depth, 0.1),
       2, Math.min(STAR_PIXEL_LIMIT, hardwarePointLimit));
     const units = STAR_UV_SCALE / (pointSize * STAR_OUTLINE_SCALE);

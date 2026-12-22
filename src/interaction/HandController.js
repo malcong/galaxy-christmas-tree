@@ -1,4 +1,3 @@
-import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import { mediaPipeAssetLoader } from './MediaPipeAssetLoader.js';
 
 const FIREWORKS_GESTURES = [3, 2, 1];
@@ -27,13 +26,13 @@ export class HandController {
     this.onPinchGrab = options.onPinchGrab || (() => {});
     this.onPinchRelease = options.onPinchRelease || (() => {});
     this.hasPhotos = options.hasPhotos || (() => false);
+    this.onSample = options.onSample;
     this.onFrame = options.onFrame || (() => {});
 
     this.handLandmarker = null;
     this.stream = null;
     this.enabled = false;
     this.loading = false;
-    this.preloadScheduled = false;
     this.resolvedWasmFiles = null;
     this.rafId = 0;
     this.lastVideoTime = -1;
@@ -93,14 +92,15 @@ export class HandController {
   async start() {
     if (this.enabled || this.loading) return;
     this.loading = true;
+    const request = this.request = Symbol('camera');
     this.onStateChange({ active: false, loading: true, message: '请求摄像头权限…' });
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('当前浏览器或非 HTTPS/Localhost 环境不支持摄像头调用');
+        throw new Error('当前浏览器未开放摄像头。可拖动旋转、双指缩放，上划放烟花，下划聚回树形。');
       }
 
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           width: { ideal: 160, max: 200 },
           height: { ideal: 120, max: 160 },
@@ -110,12 +110,18 @@ export class HandController {
         audio: false,
       });
 
-      this.video.srcObject = this.stream;
+      if (this.request !== request) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      this.stream = this.video.srcObject = stream;
       await this.video.play();
+      if (this.request !== request) return;
 
       if (!this.handLandmarker) {
         this.onStateChange({ active: false, loading: true, progress: 2, message: '加载模型 0%…' });
-        this.handLandmarker = await this._createLandmarker((pct) => {
+        const model = await this._createLandmarker((pct) => {
+          if (this.request !== request) return;
           this.onStateChange({
             active: false,
             loading: true,
@@ -123,6 +129,11 @@ export class HandController {
             message: pct >= 100 ? '初始化手势引擎…' : `加载模型 ${pct}%…`,
           });
         });
+        if (this.request !== request) {
+          model.close();
+          return;
+        }
+        this.handLandmarker = model;
       }
 
       this.enabled = true;
@@ -133,8 +144,8 @@ export class HandController {
       this._emitLabel('等待手势…', false);
       this._loop();
     } catch (err) {
+      if (this.request !== request) return;
       this.stop();
-      this.loading = false;
       const msg = this._friendlyError(err);
       this.onStateChange({ active: false, loading: false, progress: null, error: msg });
     }
@@ -143,6 +154,7 @@ export class HandController {
   async _resolveWasmFilenames() {
     if (this.resolvedWasmFiles) return this.resolvedWasmFiles;
     try {
+      const { FilesetResolver } = await import('@mediapipe/tasks-vision');
       const fileset = await FilesetResolver.forVisionTasks('');
       const loaderFile = (fileset?.wasmLoaderPath || '').replace(/^\/+/, '') || 'vision_wasm_internal.js';
       const wasmFile = (fileset?.wasmBinaryPath || '').replace(/^\/+/, '') || 'vision_wasm_internal.wasm';
@@ -156,29 +168,6 @@ export class HandController {
     return this.resolvedWasmFiles;
   }
 
-  schedulePreload() {
-    if (this.preloadScheduled || this.handLandmarker || navigator.connection?.saveData) return;
-    this.preloadScheduled = true;
-
-    const run = async () => {
-      if (this.handLandmarker) return;
-      try {
-        const { loaderFile, wasmFile } = await this._resolveWasmFilenames();
-        await mediaPipeAssetLoader.loadBundle({ loaderFile, wasmFile });
-      } catch {
-        // 静默预加载失败时不干扰主画面与用户交互
-      }
-    };
-
-    if (typeof requestIdleCallback === 'function') {
-      requestIdleCallback(() => {
-        run();
-      }, { timeout: 2500 });
-    } else {
-      setTimeout(run, 1200);
-    }
-  }
-
   async _createLandmarker(onProgress) {
     const { loaderFile, wasmFile } = await this._resolveWasmFilenames();
     const { loaderBytes, wasmBytes, modelBytes } = await mediaPipeAssetLoader.loadBundle({
@@ -187,6 +176,7 @@ export class HandController {
       onProgress,
     });
 
+    const { HandLandmarker } = await import('@mediapipe/tasks-vision');
     const loaderUrl = URL.createObjectURL(new Blob([loaderBytes], { type: 'text/javascript' }));
     const wasmUrl = URL.createObjectURL(new Blob([wasmBytes], { type: 'application/wasm' }));
     const vision = {
@@ -243,6 +233,7 @@ export class HandController {
     if (!this.enabled) return;
     this.rafId = requestAnimationFrame(() => this._loop());
 
+    if (document.hidden) return;
     const now = performance.now();
     const wasDetected = this.handState.detected;
     const dt = this.lastFrameTs ? Math.min((now - this.lastFrameTs) / 1000, 0.08) : 0.016;
@@ -265,6 +256,7 @@ export class HandController {
 
         const landmarks = res?.landmarks?.[0] || null;
         this._processLandmarks(landmarks, now);
+        this.onSample?.(this.handState);
         if (this.previewVisible) {
           this._drawSkeleton(landmarks);
         }
@@ -280,6 +272,7 @@ export class HandController {
 
   _processLandmarks(lm, now) {
     if (!lm) {
+      if (this.isPinching) this.onPinchRelease();
       this.handState.detected = false;
       this.handState.pinching = false;
       this.handState.aimFrozen = false;
@@ -480,6 +473,8 @@ export class HandController {
   }
 
   stop() {
+    this.request = null;
+    this.loading = false;
     this.enabled = false;
     this.fireworksGesture = null;
     cancelAnimationFrame(this.rafId);

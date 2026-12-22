@@ -1,3 +1,4 @@
+import { audioUrl } from '../LocalAssets.js';
 import { CHRISTMAS_TRACKS, RECORDINGS } from '../config/tracks.js';
 
 const FIREWORK_SAMPLE_BASE = './audio/fireworks/';
@@ -254,7 +255,7 @@ export class SoundEngine {
     for (const [group, files] of Object.entries(FIREWORK_SAMPLE_FILES)) {
       for (const file of files) {
         tasks.push(
-          globalThis.fetch(FIREWORK_SAMPLE_BASE + file)
+          globalThis.fetch(audioUrl(FIREWORK_SAMPLE_BASE + file))
             .then((res) => (res.ok ? res.arrayBuffer() : null))
             .then((buf) => (buf && this.ctx ? decodeAudioCompat(this.ctx, buf) : null))
             .then((audioBuffer) => {
@@ -420,7 +421,7 @@ export class SoundEngine {
   _playRecording() {
     const player = this.player;
     const request = ++this.playRequest;
-    const src = './audio/music/' + this.currentTrack.id + '.mp3';
+    const src = audioUrl('./audio/music/' + this.currentTrack.id + '.mp3');
     if (player.getAttribute('src') !== src) player.src = src;
     this.recordingActive = true;
     const failed = error => {

@@ -1,3 +1,6 @@
+import { offline, setupLocalCredits } from './LocalAssets.js';
+import "@fontsource/great-vibes/latin-400.css";
+import "@fontsource/long-cang/400.css";
 import './style.css';
 import { Experience } from './scene/Experience.js';
 import { HandController } from './interaction/HandController.js';
@@ -11,11 +14,15 @@ const canvas = document.getElementById('scene');
 const errorOverlay = document.getElementById('webgl-error');
 const errorTitle = document.getElementById('webgl-error-title');
 const errorText = document.getElementById('webgl-error-text');
-const sharedId = new URL(location.href).searchParams.get('s');
+const sharedId = offline ? null : new URL(location.href).searchParams.get('s');
 let sharedTree;
 
 function showFatalError(msg) {
-  errorText.textContent = msg;
+  if (!errorOverlay.isConnected) {
+    document.querySelector('[role=status]').textContent = '无法打开电脑控制页，请从局域网启动窗口提供的地址进入。';
+    return;
+  }
+  errorText.textContent = /webgl/i.test(msg) ? '浏览器没有提供可用的 WebGL 2。请在支持硬件加速的浏览器中打开。' : msg;
   errorOverlay.classList.remove('hidden');
   if (sharedId === null) return;
 
@@ -49,6 +56,15 @@ function showFatalError(msg) {
 }
 
 async function start() {
+  const localServer = offline && location.protocol === 'http:' && !document.getElementById('offline-assets');
+  const loopback = ['127.0.0.1', 'localhost'].includes(location.hostname);
+  if (localServer && loopback && location.search === '?control') {
+    const { startController } = await import('./interaction/CabinLink.js');
+    return startController();
+  }
+  if (offline) setupLocalCredits();
+  const Controller = localServer && (!loopback || location.search === '?display')
+    ? (await import('./interaction/CabinLink.js')).CabinReceiver : HandController;
   const sound = new SoundEngine({ deferStart: true });
   const tryUnlockAudio = (e) => {
     if (e.target?.closest?.('#btn-sound, #music-dialog')) return;
@@ -76,7 +92,7 @@ async function start() {
   let controls = null;
   let landscape;
   const syncPlayback = () => landscape?.setPlaying(
-    !experience.introCompleted || Boolean(controls?.openingPlaying) || experience.photoFireworks.playing
+    !experience.introCompleted || Boolean(controls?.openingPlaying && controls.hasPersonalContent) || experience.photoFireworks.playing
   );
 
   const photoStore = sharedTree ? null : new PhotoStore();
@@ -86,12 +102,7 @@ async function start() {
     onError: (msg) => showFatalError(msg),
     onSpark: () => sound.playSpark((experience._ndc?.x || 0) * 0.65),
     onFireworkSound: (type, detail) => sound.playFireworkEvent(type, detail),
-    onFirstFrame: () => {
-      sound.markSceneReady();
-      setTimeout(() => {
-        if (sound.isPendingUnlock) controls?.showAutoplayHint();
-      }, 180);
-    },
+    onFirstFrame: () => sound.markSceneReady(),
     onStarLight: () => sound.playStarChime(),
     onIntroStart: () => {
       sound.stopStarChime();
@@ -103,7 +114,6 @@ async function start() {
     onIntroComplete: () => {
       controls?.playIntroPoetry();
       syncPlayback();
-      handController.schedulePreload();
     },
     onFocusChange: (photoId) => {
       controls?.syncModeUI();
@@ -111,7 +121,11 @@ async function start() {
     },
     onReticleUpdate: (st) => controls?.updateReticle(st),
     onSwipeUp: () => controls?.startFireworks(),
-    onCanvasTap: () => landscape?.toggleControls(),
+    onCanvasTap: (event) => {
+      if (controls?.handleFullscreenTap(event)) return;
+      if (document.body.classList.contains('immersive')) document.body.classList.remove('immersive');
+      else landscape?.toggleControls();
+    },
     onPhotoFireworksChange: (playing, failed) => {
       controls?.syncPhotoFireworksUI(playing, failed);
       syncPlayback();
@@ -119,7 +133,7 @@ async function start() {
     playFireworksWithoutPhotos: (complete) => controls.playFireworksWithoutPhotos(complete),
   });
 
-  const handController = new HandController({
+  const handController = new Controller({
     video: document.getElementById('webcam-video'),
     previewCanvas: document.getElementById('webcam-canvas'),
     onStateChange: (st) => controls?.handleCamState(st),
@@ -148,6 +162,8 @@ async function start() {
       experience.applyHandInput(handState, dt);
     },
   });
+
+  window.addEventListener('pagehide', () => handController.stop());
 
   controls = new Controls({
     experience,

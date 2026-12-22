@@ -1,3 +1,5 @@
+import { frameSeconds } from '../scene/ShowTiming.js';
+
 const BURST_SECONDS = 1.70;
 const TEXT_SECONDS = 5.5;
 const TEXT_CENTER = 0.34;
@@ -108,10 +110,18 @@ function layoutText(sender, message, width, height) {
     label.y = top + label.height / 2;
     top += label.height + gap;
   }
-  return { labels, centerY };
+  // 用柔和的夜色压暗文字背后的高光，避免树冠和笔画叠在一起。
+  const radius = Math.max(...widths, totalHeight) * 0.5;
+  const shade = ctx.createRadialGradient(width / 2, centerY, radius * 0.62,
+    width / 2, centerY, radius + height * 0.22);
+  shade.addColorStop(0, '#02091fed');
+  shade.addColorStop(0.32, '#02091fc9');
+  shade.addColorStop(1, '#02091f00');
+  return { labels, centerY, shade };
 }
 
 function makeBurst(x, y, start, color, sprite, scale, outer = 104) {
+  const willow = color === '#ffc877' || color === GOLD;
   const inner = Math.round(outer * 0.52);
   const sparks = Array.from({ length: outer + inner }, (_, i) => {
     const core = i >= outer;
@@ -128,7 +138,7 @@ function makeBurst(x, y, start, color, sprite, scale, outer = 104) {
       core,
     };
   });
-  return { x, y, start, color, sprite, scale, sparks };
+  return { x, y, start, color, sprite, scale, sparks, willow };
 }
 
 function makeSideBursts(palette, compact) {
@@ -179,8 +189,17 @@ function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, 
   }
 
   const travel = burstTravel(radius, age);
-  const tail = burstTravel(radius, age - 0.11);
-  const fall = age * age * 44;
+  // 采样此前的飞行轨迹。金色柳条垂落得更快，冷色花火留一圈碎钻。
+  const gravity = Math.min(height * 0.095, 76) * (burst.willow ? 1.22 : 0.78);
+  const fall = age * age * gravity;
+  const trail = [];
+  const steps = burst.sparks.length > 350 ? 5 : 8;
+  const length = burst.willow ? 0.47 : 0.29;
+  for (let j = 1; j <= steps; j++) {
+    const t = Math.max(0, age - length * j / steps);
+    trail.push({ travel: burstTravel(radius, t), fall: gravity * t * t, fade: 1 - j / (steps + 1) });
+    if (t === 0) break;
+  }
   const bloom = 1 - unit(age / 0.21);
   if (bloom > 0) {
     ctx.globalAlpha = bloom * 0.9;
@@ -189,14 +208,28 @@ function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, 
   for (const spark of burst.sparks) {
     if (age >= spark.life) continue;
     const px = x + spark.vx * travel;
-    const py = y + spark.vy * travel + fall;
+    const weight = 0.73 + 0.47 * spark.seed;
+    const py = y + spark.vy * travel + fall * weight;
     const brightness = unit((spark.life - age) / 0.53)
       * (0.74 + 0.26 * Math.cos(spark.seed * 32 + age * 24));
-    ctx.globalAlpha = brightness * 0.53;
+    ctx.lineWidth = spark.core ? 0.75 : 1.1;
+    ctx.globalAlpha = brightness * (burst.willow ? 0.45 : 0.33);
     ctx.beginPath();
-    ctx.moveTo(x + spark.vx * tail, y + spark.vy * tail + fall - age * 9);
-    ctx.lineTo(px, py);
+    ctx.moveTo(px, py);
+    for (const point of trail) {
+      const tx = x + spark.vx * point.travel;
+      const ty = y + spark.vy * point.travel + point.fall * weight;
+      ctx.lineTo(tx, ty);
+    }
     ctx.stroke();
+    if (!spark.core) {
+      for (const point of trail) {
+        const glow = point.fade * brightness;
+        ctx.globalAlpha = glow * (0.36 + 0.36 * spark.seed);
+        paintSpark(ctx, burst.sprite, x + spark.vx * point.travel,
+          y + spark.vy * point.travel + point.fall * weight, 1.2 + spark.size * glow * 0.48);
+      }
+    }
     ctx.globalAlpha = brightness;
     paintSpark(ctx, burst.sprite, px, py, spark.size);
     if (spark.core && spark.seed > 0.65 && age > 0.27) {
@@ -291,7 +324,7 @@ export class BlessingFinale {
     let elapsed = 0;
     let textChimed = false;
     const render = (now) => {
-      if (previous !== undefined) elapsed += Math.min(0.12, (now - previous) / 1000);
+      elapsed += frameSeconds(now, previous);
       previous = now;
       if (elapsed >= textStart + TEXT_SECONDS) {
         this.cancel();
@@ -303,7 +336,8 @@ export class BlessingFinale {
       if (w !== width || h !== height) {
         width = w;
         height = h;
-        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        // 文字烟花使用独立画布，不能让高 DPI 车屏绕开像素预算。
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(1350000 / (w * h)));
         this.canvas.width = Math.round(w * dpr);
         this.canvas.height = Math.round(h * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -322,6 +356,12 @@ export class BlessingFinale {
       ctx.globalAlpha = 1;
       ctx.clearRect(0, 0, width, height);
       const age = elapsed - textStart;
+      if (age > -0.55) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = unit((age + 0.55) / 0.72) * unit((TEXT_SECONDS - age) / 1.05);
+        ctx.fillStyle = layout.shade;
+        ctx.fillRect(0, 0, width, height);
+      }
       ctx.globalCompositeOperation = reduced ? 'source-over' : 'lighter';
       if (centerBurst) {
         for (const burst of bursts) {

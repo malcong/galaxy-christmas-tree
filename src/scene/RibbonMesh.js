@@ -2,8 +2,6 @@ import * as THREE from 'three';
 import { helixPoint, ribbonWidth } from './TreeParticles.js';
 
 const RIBBON_VS = /* glsl */ `
-uniform float u_time;
-
 attribute float aEdge;
 attribute float aProgress;
 
@@ -13,11 +11,6 @@ out float v_facing;
 
 void main() {
   vec3 p = position;
-  float a = u_time * 0.065;
-  float c = cos(a);
-  float s = sin(a);
-  p.xz = mat2(c, -s, s, c) * p.xz;
-
   vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
   vec4 clip = projectionMatrix * mvPos;
   gl_Position = clip;
@@ -45,35 +38,45 @@ void main() {
   float fadeScatter = 1.0 - smoothstep(0.0, 0.48, u_scatter);
   if (fadeScatter <= 0.001) discard;
 
-  float ribbonFront = smoothstep(0.14, 0.78, u_intro);
+  float ribbonFront = smoothstep(0.025, 0.745, u_intro);
   float reveal = 1.0 - smoothstep(ribbonFront - 0.06, ribbonFront + 0.01, v_progress);
   if (reveal <= 0.001) discard;
 
   float center = pow(max(0.0, 1.0 - abs(v_edge)), 0.80);
   float shimmer = 0.84 + 0.16 * sin(v_progress * 200.0 - u_time * 1.6);
   float envelope = smoothstep(0.0, 0.018, v_progress) * (1.0 - smoothstep(0.97, 1.0, v_progress));
-  float depth = 0.48 + 0.52 * smoothstep(-0.65, 0.65, v_facing);
+  float depth = 0.035 + 0.965 * smoothstep(-0.34, 0.55, v_facing);
 
-  float leadGlow = exp(-pow((v_progress - ribbonFront) * 18.0, 2.0)) * (1.0 - smoothstep(0.74, 0.86, u_intro));
+  float leadGlow = exp(-pow(abs(v_progress - ribbonFront) * 18.0, 2.0))
+    * (1.0 - smoothstep(0.71, 0.78, u_intro));
+  depth = mix(depth, 1.0, leadGlow * 0.7);
 
   float c1 = fract(u_time * 0.155);
   float c2 = fract(u_time * 0.155 + 0.5);
   float d1 = v_progress - c1;
   if (d1 > 0.5) d1 -= 1.0; else if (d1 < -0.5) d1 += 1.0;
-  float comet1 = exp(-pow(d1 * (d1 > 0.0 ? 34.0 : 11.5), 2.0));
+  float comet1 = exp(-pow(abs(d1) * (d1 > 0.0 ? 34.0 : 11.5), 2.0));
 
   float d2 = v_progress - c2;
   if (d2 > 0.5) d2 -= 1.0; else if (d2 < -0.5) d2 += 1.0;
-  float comet2 = exp(-pow(d2 * (d2 > 0.0 ? 34.0 : 11.5), 2.0)) * 0.72;
+  float comet2 = exp(-pow(abs(d2) * (d2 > 0.0 ? 34.0 : 11.5), 2.0)) * 0.72;
 
   float comet = (comet1 + comet2) * smoothstep(0.85, 1.0, u_intro) * fadeScatter * envelope;
 
-  float intensity = 0.048 * center * shimmer * envelope * fadeScatter * reveal;
-  vec3 col = u_ribbonColor * depth * intensity
-           + u_ribbonColor * leadGlow * center * 0.18
-           + (u_ribbonColor * 0.16 + vec3(0.08, 0.07, 0.05)) * comet * center * depth;
-
-  fragColor = vec4(col, intensity + leadGlow * 0.08 + comet * center * 0.06);
+  // 三股细金线以略有差异的波长交缠。用屏幕导数保持远处的亮边柔和。
+  float wave = v_progress * 71.0 - u_time * 0.74;
+  float strand = v_edge - 0.28 * sin(wave);
+  float lace = v_edge + 0.52 * sin(wave * 0.72 + 0.93);
+  float thread = v_edge - 0.78 * cos(wave * 0.54 + 1.28);
+  float aa = max(0.035, fwidth(v_edge) * 0.8);
+  float filaments = 1.0 - smoothstep(0.0, aa + 0.07, abs(strand))
+    + (1.0 - smoothstep(0.0, aa + 0.035, abs(lace))) * 0.65
+    + (1.0 - smoothstep(0.0, aa, abs(thread))) * 0.60;
+  float shine = 0.42 + 0.90 * comet + leadGlow;
+  float intensity = (0.070 * center * shimmer + filaments * 0.055 / aa) * shine;
+  intensity += (leadGlow * 0.50 + comet * 0.17) * center;
+  vec3 col = u_ribbonColor * depth * intensity * envelope * fadeScatter * reveal;
+  fragColor = vec4(col, 1.0);
 }
 `;
 
@@ -96,6 +99,7 @@ export class RibbonMesh {
       depthWrite: false,
       depthTest: false,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       blending: THREE.AdditiveBlending,
     });
 
@@ -110,28 +114,24 @@ export class RibbonMesh {
     const progresses = [];
     const indices = [];
 
-    for (let track = 0; track < 2; track++) {
-      const offset = positions.length / 3;
-      const shift = track * Math.PI;
-      for (let i = 0; i < samples; i++) {
-        const t = i / (samples - 1);
-        const [r0, a0, y0] = helixPoint(t, shift);
-        const w = ribbonWidth(t) * (track === 0 ? 1.05 : 0.72);
-        const cosA = Math.cos(a0);
-        const sinA = Math.sin(a0);
+    for (let i = 0; i < samples; i++) {
+      const t = i / (samples - 1);
+      const [r0, a0, y0] = helixPoint(t);
+      const w = ribbonWidth(t) * 1.08;
+      const cosA = Math.cos(a0);
+      const sinA = Math.sin(a0);
 
-        for (const side of [-1, 1]) {
-          const r = r0 - side * w * 0.36;
-          const y = y0 + side * w;
-          positions.push(r * cosA, y, r * sinA);
-          edges.push(side);
-          progresses.push(t);
-        }
+      for (const side of [-1, 1]) {
+        const r = r0 - side * w * 0.36;
+        const y = y0 + side * w;
+        positions.push(r * cosA, y, r * sinA);
+        edges.push(side);
+        progresses.push(t);
       }
-      for (let i = 0; i < samples - 1; i++) {
-        const b = offset + i * 2;
-        indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-      }
+    }
+    for (let i = 0; i < samples - 1; i++) {
+      const b = i * 2;
+      indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
     }
 
     const geom = new THREE.BufferGeometry();

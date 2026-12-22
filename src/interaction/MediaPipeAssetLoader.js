@@ -1,3 +1,5 @@
+import { readLocalModel } from '../LocalAssets.js';
+
 const CACHE_PREFIX = 'galaxy-tree-mediapipe-';
 export const CACHE_NAME = 'galaxy-tree-mediapipe-v0.10.35';
 
@@ -104,9 +106,13 @@ async function fetchAsset(url, { fetchFn, timeoutMs = 25_000, expectedBytes = 0,
   }
 }
 
+function defaultCache() {
+  try { return globalThis.caches; } catch { return null; }
+}
+
 export function createMediaPipeAssetLoader({
   fetchFn = globalThis.fetch?.bind(globalThis),
-  cacheStorage = globalThis.caches,
+  cacheStorage = defaultCache(),
   timeoutMs = 25_000,
 } = {}) {
   const memory = new Map();
@@ -152,6 +158,13 @@ export function createMediaPipeAssetLoader({
     };
 
     entry.promise = (async () => {
+      const local = await readLocalModel(url);
+      if (local) {
+        if (local.length < minBytes) throw new Error('本地手势资源不完整，请重新下载离线文件。');
+        memory.set(cacheKey, local);
+        notify(local.byteLength, local.byteLength);
+        return local;
+      }
       const cacheReqKey = `./mediapipe-cache/${cacheKey}`;
       const cache = await openCache(cacheStorage, cacheState);
       if (cache) {

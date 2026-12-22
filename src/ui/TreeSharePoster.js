@@ -1,4 +1,3 @@
-import QRCode from 'qrcode';
 import { THEMES } from '../config/themes.js';
 
 function roundRectPath(ctx, x, y, w, h, r) {
@@ -153,6 +152,7 @@ export async function renderTreeSharePoster({
 
   // 3. 底部二维码区（参考图 2 左二维码 + 右说明）
   const qrCanvas = document.createElement('canvas');
+  const { default: QRCode } = await import('qrcode');
   await QRCode.toCanvas(qrCanvas, shareUrl, {
     width: 244,
     margin: 0,
