@@ -118,7 +118,7 @@ function firmament(ctx, rng, width, portrait) {
     ctx.fillRect(f * width, arc(f) + drift, r, r);
   }
   ctx.globalAlpha = 1;
-  if (!portrait) moon(ctx, rng, width * 0.79, 224, Math.min(1, width / 1350));
+  if (!portrait) moon(ctx, rng, width * 0.21, 224, Math.min(1, width / 1350));
   else moon(ctx, rng, width * 0.863, 287, 0.52);
   ctx.globalCompositeOperation = 'source-over';
 }

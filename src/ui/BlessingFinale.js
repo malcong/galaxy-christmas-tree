@@ -3,7 +3,6 @@ import { frameSeconds } from '../scene/ShowTiming.js';
 const BURST_SECONDS = 1.70;
 const TEXT_SECONDS = 5.5;
 const TEXT_CENTER = 0.34;
-const CENTER_BURST_START = 2.36;
 const GOLD = '#ffd082';
 const IVORY = '#fff7e2';
 
@@ -84,40 +83,24 @@ function sampleText(mask, ctx, lines, size, width) {
       }
     }
   }
-  return { points, height };
+  return { points, height, mask };
 }
 
-function layoutText(sender, message, width, height) {
+function layoutText(message, width, height) {
   const mask = document.createElement('canvas');
   const ctx = mask.getContext('2d', { willReadFrequently: true });
-  const widthOf = (text) => ctx.measureText(text).width;
-  const preferred = Math.min(width * (width >= 820 ? 0.076 : 0.125), height * 0.132, 118);
-  const maxWidth = width * 0.86;
+  const widthOf = text => ctx.measureText(text).width;
+  const landscape = width > height;
+  const preferred = Math.min(width * (landscape ? 0.075 : 0.125), height * 0.132, 118);
+  const maxWidth = width * (landscape ? 0.36 : 0.86);
   ctx.font = textFont(preferred);
-  const groups = [sender, message].filter(Boolean).map((text) => wrapText(text, maxWidth, preferred, widthOf));
-  const widest = Math.max(...groups.flat().map(widthOf));
-  const rowCount = groups.reduce((sum, lines) => sum + lines.length, 0);
-  const size = Math.min(preferred, preferred * maxWidth / widest, height * 0.65 / (1.18 * rowCount + 0.30));
+  const lines = wrapText(message, maxWidth, preferred, widthOf);
+  const size = Math.min(preferred, preferred * maxWidth / Math.max(...lines.map(widthOf)));
   ctx.font = textFont(size);
-  const widths = groups.map((lines) => Math.max(...lines.map(widthOf)));
-  const labels = groups.map((lines, i) => sampleText(mask, ctx, lines, size, widths[i]));
-  const gap = labels.length > 1 ? size * 0.30 : 0;
-  const totalHeight = rowCount * size * 1.18 + gap;
-  // Keep the first line clear of the top edge for wrapped names and messages.
-  const centerY = Math.max(height * TEXT_CENTER, height * 0.12 + totalHeight / 2);
-  let top = centerY - totalHeight / 2;
-  for (const label of labels) {
-    label.y = top + label.height / 2;
-    top += label.height + gap;
-  }
-  // 用柔和的夜色压暗文字背后的高光，避免树冠和笔画叠在一起。
-  const radius = Math.max(...widths, totalHeight) * 0.5;
-  const shade = ctx.createRadialGradient(width / 2, centerY, radius * 0.62,
-    width / 2, centerY, radius + height * 0.22);
-  shade.addColorStop(0, '#02091fed');
-  shade.addColorStop(0.32, '#02091fc9');
-  shade.addColorStop(1, '#02091f00');
-  return { labels, centerY, shade };
+  const label = sampleText(mask, ctx, lines, size, Math.max(...lines.map(widthOf)));
+  const centerY = Math.max(height * TEXT_CENTER, height * 0.12 + label.height / 2);
+  label.y = centerY;
+  return { labels: [label], centerY, centerX: width * (landscape ? 0.795 : 0.5) };
 }
 
 function makeBurst(x, y, start, color, sprite, scale, outer = 104) {
@@ -142,8 +125,8 @@ function makeBurst(x, y, start, color, sprite, scale, outer = 104) {
 }
 
 function makeSideBursts(palette, compact) {
-  const sides = ['left', 'left', 'right', 'left', 'right', 'right', 'right', 'left', 'right', 'left'];
-  return sides.slice(0, compact ? 8 : sides.length).map((direction, index) => {
+  const sides = ['left', 'left', 'right', 'left', 'right', 'right', 'right', 'left', 'right', 'left', 'left', 'right', 'left', 'right', 'right', 'left'];
+  return sides.slice(0, compact ? 14 : sides.length).map((direction, index) => {
     const offset = (index * 29 % 53) / 53;
     const tier = (index * 19 % 47) / 47;
     const side = compact ? 0.24 + 0.10 * offset : 0.18 + 0.16 * offset;
@@ -152,7 +135,7 @@ function makeSideBursts(palette, compact) {
     const start = 0.48 + 0.5 * index;
     const [color, sprite] = palette[(index * 3 + Math.floor(index / 4)) % palette.length];
     const radius = (compact ? 0.72 : 0.86) + 0.31 * tier;
-    return makeBurst(x, y, start, color, sprite, radius, compact ? 42 : 62);
+    return makeBurst(x, y, start, color, sprite, radius, compact ? 52 : 80);
   });
 }
 
@@ -176,6 +159,46 @@ function drawLaunch(ctx, age, x, y, height, color, sprite) {
   }
 }
 
+// Unroll twisting strips behind the sparks. Reuse the burst seeds and
+// sample short sections of each trajectory instead of simulating cloth.
+const SILK = ['#ff5991', '#57eaff', '#ffc348', '#ad84ff', '#29efb3', '#ff7955'];
+function drawStreamers(ctx, burst, age, x, y, radius) {
+  const t = age - 0.16;
+  if (t <= 0) return;
+  const count = burst.sparks.length > 350 ? 18 : burst.sparks.length < 80 ? 5 : 8;
+  const fade = unit(t * 6) * unit((BURST_SECONDS - age) * 2.2);
+  const scale = Math.min(1.5, radius / 180);
+  for (let i = 0; i < count; i++) {
+    const seed = burst.sparks[i].seed;
+    const phase = seed * 6.28;
+    const angle = (i + seed * .7) * Math.PI * 2 / count;
+    const vx = Math.cos(angle) * radius * (.55 + .42 * seed);
+    const vy = Math.sin(angle) * radius * .64;
+    const color = SILK[(i + Math.floor(burst.start * 7)) % SILK.length];
+    let px, py;
+    for (let j = 0; j <= 11; j++) {
+      const u = Math.max(0, t - (11 - j) * .041);
+      const reach = 1 - Math.exp(-2.6 * u);
+      const wave = phase + u * 21 + t * 3;
+      const cx = x + vx * reach + scale * (10 * Math.sin(wave) * reach + 16 * u);
+      const cy = y + vy * reach + scale * (92 * u * u + 6 * Math.cos(wave) * reach);
+      if (j && u > 0) {
+        const twist = Math.cos(wave * .55);
+        ctx.globalAlpha = fade * (.26 + .65 * j / 11);
+        ctx.strokeStyle = twist > .88 ? IVORY : color;
+        ctx.lineWidth = scale * (.65 + 3.2 * Math.abs(twist));
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+      }
+      px = cx;
+      py = cy;
+    }
+  }
+  ctx.strokeStyle = burst.color;
+}
+
 function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, width, height)) {
   const age = time - burst.start;
   if (age < -0.56 || age >= BURST_SECONDS) return;
@@ -188,6 +211,8 @@ function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, 
     return;
   }
 
+  drawStreamers(ctx, burst, age, x, y, radius);
+  ctx.lineWidth = 1.35;
   const travel = burstTravel(radius, age);
   // 采样此前的飞行轨迹。金色柳条垂落得更快，冷色花火留一圈碎钻。
   const gravity = Math.min(height * 0.095, 76) * (burst.willow ? 1.22 : 0.78);
@@ -239,15 +264,22 @@ function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, 
   }
 }
 
-function drawBlessing(ctx, { labels, centerY }, width, age, alpha, reduced, theme, sprite) {
+function drawBlessing(ctx, { labels, centerY, centerX }, age, alpha, reduced, theme, sprite) {
   const release = reduced ? 0 : unit((age - TEXT_SECONDS + 1.05) / 1.05);
   const flash = reduced ? 0 : Math.exp(-age * 5);
   const expansion = 1 - 0.16 * flash;
   ctx.fillStyle = theme.textColor;
   for (const label of labels) {
+    // Only shadow the pen strokes, never darken the sky around them.
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = alpha * .42;
+    const w = label.mask.width * expansion;
+    const h = label.mask.height * expansion;
+    ctx.drawImage(label.mask, centerX - w / 2, centerY - h / 2 + 2, w, h);
+    ctx.globalCompositeOperation = reduced ? 'source-over' : 'lighter';
     for (const [x, y, seed] of label.points) {
       const angle = seed * Math.PI * 2;
-      const px = width / 2 + x * expansion + Math.cos(angle) * release * 38;
+      const px = centerX + x * expansion + Math.cos(angle) * release * 38;
       const py = centerY + (label.y + y - centerY) * expansion + (16 + Math.sin(angle) * 31) * release;
       const size = 0.90 + seed * 0.80;
       const twinkle = reduced ? 0.94 : 0.72 + 0.27 * Math.cos(age * 5 + seed * 31);
@@ -286,16 +318,15 @@ export class BlessingFinale {
     this.canvas.hidden = true;
   }
 
-  play(blessing, complete, { standalone = false } = {}) {
+  play(blessing, complete) {
     this.cancel();
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {
       complete();
       return;
     }
-    const sender = clean(blessing.sender, 16);
     const message = clean(blessing.fireworkText, 24) || '圣诞快乐';
-    this.canvas.setAttribute('aria-label', [sender, message].filter(Boolean).join(' · '));
+    this.canvas.setAttribute('aria-label', message);
     this.canvas.hidden = false;
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -303,21 +334,23 @@ export class BlessingFinale {
     const rose = sparkSprite('#ff826f');
     const blue = sparkSprite('#a2bbff');
     const pearl = sparkSprite('#e9a9ff');
-    const bursts = reduced ? [] : standalone ? makeSideBursts(
+    const bursts = reduced ? [] : makeSideBursts(
       [['#ffc877', amber], ['#ffad92', rose], ['#b9caff', blue], ['#f2bdff', pearl]],
       (this.canvas.clientWidth || window.innerWidth) <= 820
-    ) : [
-      makeBurst(0.17, 0.25, 0.54, '#ffc877', amber, 1.03),
-      makeBurst(0.80, 0.21, 0.72, '#b9caff', blue, 0.94),
-      makeBurst(0.31, 0.40, 0.94, '#ffad92', rose, 0.85),
-      makeBurst(0.71, 0.43, 1.14, GOLD, amber, 1.06),
-      makeBurst(0.105, 0.51, 1.47, '#b9caff', blue, 0.69),
-      makeBurst(0.89, 0.55, 1.67, '#f2bdff', pearl, 0.81),
-    ];
+    );
     const centerBurst = reduced ? null : makeBurst(
-      0.5, TEXT_CENTER, standalone ? bursts.at(-1).start + 0.95 : CENTER_BURST_START, GOLD, amber, 1, 304
+      0.5, TEXT_CENTER, bursts.at(-1).start + 0.95, GOLD, amber, 1, 304
     );
     const textStart = centerBurst ? centerBurst.start + 0.30 : 0;
+    // Echo the final burst across the lake, leaving room to read on the right.
+    if (centerBurst && (this.canvas.clientWidth || window.innerWidth) >
+        (this.canvas.clientHeight || window.innerHeight)) {
+      bursts.push(
+        makeBurst(.24, .39, textStart + .42, '#ffad92', rose, .91, 62),
+        makeBurst(.12, .24, textStart + 1.08, '#b9caff', blue, .66, 48),
+        makeBurst(.29, .28, textStart + 2.25, GOLD, amber, 1.08, 84)
+      );
+    }
     let width = 0;
     let height = 0;
     let layout, previous, theme, letterSpark;
@@ -341,8 +374,11 @@ export class BlessingFinale {
         this.canvas.width = Math.round(w * dpr);
         this.canvas.height = Math.round(h * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        layout = layoutText(sender, message, w, h);
-        if (centerBurst) centerBurst.y = layout.centerY / h;
+        layout = layoutText(message, w, h);
+        if (centerBurst) {
+          centerBurst.x = layout.centerX / w;
+          centerBurst.y = layout.centerY / h;
+        }
       }
       const selected = this.getTheme();
       if (selected !== theme) {
@@ -356,12 +392,6 @@ export class BlessingFinale {
       ctx.globalAlpha = 1;
       ctx.clearRect(0, 0, width, height);
       const age = elapsed - textStart;
-      if (age > -0.55) {
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = unit((age + 0.55) / 0.72) * unit((TEXT_SECONDS - age) / 1.05);
-        ctx.fillStyle = layout.shade;
-        ctx.fillRect(0, 0, width, height);
-      }
       ctx.globalCompositeOperation = reduced ? 'source-over' : 'lighter';
       if (centerBurst) {
         for (const burst of bursts) {
@@ -379,7 +409,7 @@ export class BlessingFinale {
         }
         const ignition = reduced ? 1 : 0.48 + 0.52 * unit(age / 0.22);
         const alpha = ignition * unit((TEXT_SECONDS - age) / 1.05);
-        drawBlessing(ctx, layout, width, age, alpha, reduced, theme, letterSpark);
+        drawBlessing(ctx, layout, age, alpha, reduced, theme, letterSpark);
       }
       this.frame = requestAnimationFrame(render);
     };

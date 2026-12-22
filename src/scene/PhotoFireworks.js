@@ -394,10 +394,10 @@ export class PhotoFireworks {
   }
 
   get hasPhotos() {
-    return Boolean(this.run?.photos.length);
+    return Boolean(this.run?.photos.length && !this.run.opening);
   }
 
-  start(photos, reducedMotion = false, mobile = false) {
+  start(photos, reducedMotion = false, mobile = false, opening = false) {
     if (this.playing) return false;
     const groupSizes = mobile ? [] : null;
     if (groupSizes) {
@@ -421,11 +421,12 @@ export class PhotoFireworks {
       group: null,
       loading: false,
       launchDelay: 0,
+      opening,
       plainStarted: false,
     };
     this.run = run;
     this.onChange(true);
-    if (count) this._loadNext(run);
+    if (count && !opening) this._loadNext(run);
     return true;
   }
 
@@ -465,7 +466,10 @@ export class PhotoFireworks {
       if (!run.plainStarted) {
         run.plainStarted = true;
         this.playWithoutPhotos(() => {
-          if (this.run === run) this.stop('completed');
+          if (this.run !== run) return;
+          if (!run.photos.length) return this.stop('completed');
+          run.opening = false;
+          this._loadNext(run);
         });
       }
       return;

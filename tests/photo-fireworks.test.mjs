@@ -4,7 +4,6 @@ import { PhotoFireworks, fireworkPhotoLayout, sampleFireworkImage } from '../src
 import { Experience } from '../src/scene/Experience.js';
 import { TreeParticles } from '../src/scene/TreeParticles.js';
 import { THEMES } from '../src/config/themes.js';
-import { Controls } from '../src/ui/Controls.js';
 
 test('a single firework photo uses the center and most of the available viewport', () => {
   for (const [width, height] of [[1280, 720], [390, 844]]) {
@@ -167,7 +166,7 @@ test('mobile shows alternate single, double and triple groups without repeating 
   }
 });
 
-test('an empty photo show waits for the countdown, starts its finale once and can stop', () => {
+test('an empty photo show waits for the tree, starts its finale once and can stop', () => {
   const events = [];
   const completions = [];
   const show = new PhotoFireworks(active => events.push(active), () => assert.fail('No photo should be decoded'),
@@ -276,49 +275,20 @@ test('unbound sparks have their own wider burst area and separate trail samples'
   show.dispose();
 });
 
-test('a photo show waits for the tree and ends the particle countdown at three seconds', () => {
-  let prepared = 0;
-  let startArgs;
-  const modes = [];
-  globalThis.window = { matchMedia: () => ({ matches: false }) };
+test('the opening launches immediately on a ready tree, then plays photos', () => {
+  let finish;
+  const show = new PhotoFireworks(() => {}, () => new Promise(() => {}), done => { finish = done; });
   const experience = Object.assign(Object.create(Experience.prototype), {
-    mode: 'SCATTER',
-    mobile: true,
-    countdownElapsed: null,
-    fireworkCountdown: false,
-    photoWall: { items: [{ dataUrl: 'portrait' }] },
-    photoFireworks: {
-      hasPhotos: true,
-      start(...args) { startArgs = args; return true; },
-    },
-    treeParticles: { prepareCountdown: () => prepared++ },
-    setMode(mode) { this.mode = mode; modes.push(mode); this.cancelCountdown(); },
+    photoWall: { items: [{ dataUrl: 'portrait' }] }, photoFireworks: show,
+    setMode(mode) { this.mode = mode; },
   });
   assert.equal(experience.startPhotoFireworks(), true);
-  assert.deepEqual(startArgs, [['portrait'], false, true]);
-  assert.equal(experience.fireworkCountdown, true);
-  experience._advanceCountdown(0.8, false);
-  assert.equal(prepared, 0);
-  experience._advanceCountdown(0.1, true);
-  assert.equal(prepared, 1);
-  assert.equal(experience.countdownElapsed, 0);
-  for (const expected of [1, 2]) {
-    experience._advanceCountdown(1, true);
-    assert.equal(experience.countdownElapsed, expected);
-    assert.equal(experience.fireworkCountdown, true);
-  }
-  experience._advanceCountdown(1, true);
-  assert.equal(experience.countdownElapsed, null);
-  assert.equal(experience.fireworkCountdown, false);
-  assert.deepEqual(modes, ['TREE']);
-
-  experience.photoFireworks.hasPhotos = false;
-  experience.startPhotoFireworks();
-  experience._advanceCountdown(0, true);
-  experience._advanceCountdown(3, true);
-  assert.equal(experience.fireworkCountdown, true);
-  experience._advanceCountdown(0.5, true);
-  assert.equal(experience.fireworkCountdown, false);
+  show.update(.016, true, 1280, 720);
+  assert.equal(show.hasPhotos, false);
+  finish();
+  assert.equal(show.hasPhotos, true);
+  assert.equal(show.playing, true);
+  show.dispose();
 });
 
 test('the render path hides the tree during photo fireworks and restores it for posters and after the show', () => {
@@ -335,13 +305,13 @@ test('the render path hides the tree during photo fireworks and restores it for 
     ribbonMesh: { mesh: { visible: true } },
     treeParticles: new TreeParticles(THEMES.pinkGold),
     photoWall: { shouldRender: () => true },
-    photoFireworks: { hasPhotos: true, scene: { visible: true } },
-    fireworkCountdown: true,
+    photoFireworks: { hasPhotos: false, scene: { visible: true } },
+
   });
   experience._renderFrame();
   assert.equal(experience.treeParticles.starPoints.visible, true);
 
-  experience.fireworkCountdown = false;
+  experience.photoFireworks.hasPhotos = true;
   scenes.length = 0;
   experience._renderFrame();
   assert.equal(experience.treeParticles.starPoints.visible, false);
@@ -361,17 +331,4 @@ test('the render path hides the tree during photo fireworks and restores it for 
   assert.equal(experience.treeParticles.uniforms.u_treeVisible.value, true);
   assert.equal(experience.ribbonMesh.mesh.visible, true);
   experience.treeParticles.dispose();
-});
-
-test('clearing the opening blessing leaves the photo countdown scheduled', () => {
-  let cancelled = 0;
-  const experience = { fireworkCountdown: true, cancelCountdown: () => cancelled++ };
-  const controls = Object.assign(Object.create(Controls.prototype), {
-    experience, finale: { cancel() {} }, poetryRunId: 0, poetryTimers: [],
-  });
-  controls.cancelIntroPoetry();
-  assert.equal(cancelled, 0);
-  experience.fireworkCountdown = false;
-  controls.cancelIntroPoetry();
-  assert.equal(cancelled, 1);
 });

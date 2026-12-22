@@ -41,7 +41,7 @@ test('the show without photos mixes single and consecutive bursts half a second 
     delete globalThis.cancelAnimationFrame;
   });
 
-  for (const [width, height, count, minRadius] of [[390, 844, 8, 90], [1280, 720, 10, 155]]) {
+  for (const [width, height, count, minRadius] of [[390, 844, 14, 90], [1280, 720, 16, 155]]) {
     let now = 0;
     let radius = 0;
     const flashes = new Map();
@@ -54,7 +54,7 @@ test('the show without photos mixes single and consecutive bursts half a second 
       drawImage(_sprite, left, top, diameter) {
         const x = Math.round(left + diameter / 2);
         const y = Math.round(top + diameter / 2);
-        if (diameter >= 40 && !flashes.has(`${x},${y}`)) flashes.set(`${x},${y}`, { x, y, now });
+        if (_sprite.width === 48 && diameter >= 40 && !flashes.has(`${x},${y}`)) flashes.set(`${x},${y}`, { x, y, now });
         if (now === 1080 && this.strokeStyle === '#ffc877') {
           const first = flashes.values().next().value;
           radius = Math.max(radius, Math.hypot(x - first.x, y - first.y));
@@ -63,15 +63,18 @@ test('the show without photos mixes single and consecutive bursts half a second 
     };
     const canvas = { getContext: () => ctx, setAttribute: noop };
     globalThis.window = { innerWidth: width, innerHeight: height, matchMedia: () => ({ matches: false }) };
-    globalThis.document = { createElement: () => canvas };
+    globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
     const finale = new BlessingFinale(canvas, () => ({ accent: '#ffd082', textColor: '#fff7e2' }));
     const complete = t.mock.fn();
     Controls.prototype.playFireworksWithoutPhotos.call({ finale, blessing: {} }, complete);
 
-    for (; frame && now <= 15000; now += 40) frame(now);
+    for (; frame && now <= 16000; now += 40) frame(now);
 
-    const sideBursts = [...flashes.values()].filter((flash) => flash.x !== width / 2);
-    const mainBurst = [...flashes.values()].find(flash => flash.x === width / 2);
+    const sideBursts = [...flashes.values()];
+    const [mainBurst, ...echoes] = sideBursts.splice(count);
+    assert.equal(echoes.length, width > height ? 3 : 0);
+    assert.ok(echoes.every(flash => flash.x < width / 2));
+    assert.equal(mainBurst.x, Math.round(width * (width > height ? .795 : .5)));
     assert.equal(mainBurst.y, Math.round(height * 0.34));
     // Text appears 300 ms after the central flash, then lasts 5.5 seconds.
     assert.ok(Math.abs(now - 40 - mainBurst.now - 5800) <= 40);
@@ -109,64 +112,39 @@ function mockOpening(t) {
 
   return Object.assign(Object.create(Controls.prototype), {
     blessing: { to: '雪', lines: ['祝福', ''] },
-    blessingModal: element(),
+    blessingModal: element(), photoModal: element(),
     introPoetry: element(),
     poetryToEl: element(),
     poetryLinesEl: element(),
     poetryRunId: 0,
     poetryTimers: [],
     experience: {
-      mode: 'TREE', photoFireworks: { playing: false }, cancelCountdown() {},
+      mode: 'TREE', photoFireworks: { playing: false },
       photoWall: { items: [] },
-      startCountdown: t.mock.fn(), startPhotoFireworks: t.mock.fn(),
+      startPhotoFireworks: t.mock.fn(() => true),
     },
     finale: { cancel() {}, play: t.mock.fn() },
     _preloadBlessingFonts: async () => true,
-    _waitForBlessingFonts: async () => true,
+
   });
 }
 
-test('holds the complete blessing for four seconds before the three-second fade and fireworks', async (t) => {
-  const controls = mockOpening(t);
-  await controls.playIntroPoetry();
-
-  const line = controls.poetryLinesEl.children[0];
-  const startedFading = () => controls.introPoetry.classList.add.mock.calls
-    .some((call) => call.arguments[0] === 'is-fading');
-  t.mock.timers.tick(313);
-  assert.equal(line.textContent, '祝');
-  assert.equal(startedFading(), false);
-  t.mock.timers.tick(1);
-  assert.equal(line.textContent, '祝福');
-  t.mock.timers.tick(3999);
-  assert.equal(startedFading(), false);
-  t.mock.timers.tick(1);
-  assert.equal(startedFading(), true);
-  t.mock.timers.tick(2999);
-  assert.equal(controls.finale.play.mock.callCount(), 0);
-  t.mock.timers.tick(1);
-  assert.equal(controls.finale.play.mock.callCount(), 1);
-  const completeOpening = controls.finale.play.mock.calls[0].arguments[1];
-  assert.equal(controls.experience.startPhotoFireworks.mock.callCount(), 0);
-  completeOpening();
-  assert.equal(controls.experience.startPhotoFireworks.mock.callCount(), 1);
-  assert.equal(controls.experience.startCountdown.mock.callCount(), 0);
-});
-
-test('keeps the default opening blessing and skips automatic fireworks on an empty first visit', async (t) => {
-  const controls = mockOpening(t);
-  controls.blessing = controls._loadBlessing();
-  const playback = [];
-  controls.onOpeningPlaybackChange = () => playback.push(controls.openingPlaying);
-  await controls.playIntroPoetry();
-  t.mock.timers.tick(3000);
-  assert.ok(controls.poetryLinesEl.children[0].textContent.length > 0);
-  t.mock.timers.tick(4000);
-  t.mock.timers.tick(3000);
-  await Promise.resolve();
-  assert.equal(controls.finale.play.mock.callCount(), 0);
-  assert.deepEqual(playback, [true, false]);
-});
+for (const sample of [0, .5, .999]) {
+  test('holds rotation and launches one uninterrupted show at ' + (3000 + 2000 * sample) + ' ms', async t => {
+    const controls = mockOpening(t);
+    if (sample === .5) controls.blessing = controls._loadBlessing();
+    t.mock.method(Math, 'random', () => sample);
+    await controls.playIntroPoetry();
+    t.mock.timers.tick(2999 + 2000 * sample);
+    assert.ok(controls.poetryLinesEl.children[0].textContent.length);
+    assert.equal(controls.experience.holdTree, true);
+    assert.equal(controls.experience.startPhotoFireworks.mock.callCount(), 0);
+    t.mock.timers.tick(1);
+    assert.equal(controls.experience.holdTree, false);
+    t.mock.timers.tick(10000);
+    assert.equal(controls.experience.startPhotoFireworks.mock.callCount(), 1);
+  });
+}
 
 test('cancelling the opening stops its playback and pending fireworks', async (t) => {
   const controls = mockOpening(t);
@@ -177,30 +155,5 @@ test('cancelling the opening stops its playback and pending fireworks', async (t
   controls.cancelIntroPoetry();
   t.mock.timers.tick(10000);
   assert.deepEqual(playback, [true, false]);
-  assert.equal(controls.finale.play.mock.callCount(), 0);
-});
-
-test('automatic fireworks still play with a saved signer, firework text, or uploaded photo', async (t) => {
-  const controls = mockOpening(t);
-  const playOpening = async () => {
-    await controls.playIntroPoetry();
-    t.mock.timers.tick(7000);
-    t.mock.timers.tick(3000);
-  };
-  for (const field of ['sender', 'fireworkText']) {
-    controls.blessing = { ...controls._loadBlessing(), [field]: '小雪' };
-    controls.finale.play.mock.resetCalls();
-    await playOpening();
-    assert.equal(controls.finale.play.mock.callCount(), 1);
-  }
-  controls.blessing = controls._loadBlessing();
-  controls.finale.play.mock.resetCalls();
-  let finishLoading;
-  controls.storedPhotosReady = new Promise(resolve => { finishLoading = resolve; });
-  await playOpening();
-  assert.equal(controls.finale.play.mock.callCount(), 0);
-  controls.experience.photoWall.items.push({ dataUrl: 'uploaded-photo' });
-  finishLoading();
-  await Promise.resolve();
-  assert.equal(controls.finale.play.mock.callCount(), 1);
+  assert.equal(controls.experience.startPhotoFireworks.mock.callCount(), 0);
 });

@@ -29,17 +29,6 @@ test('a partial galaxy transition can reverse smoothly or skip with reduced moti
   assert.equal(advanceScatter(half, 0, 0, true), 0);
 });
 
-test('a custom opening with no photos only plays the text fireworks once', () => {
-  const experience = Object.assign(Object.create(Experience.prototype), {
-    photoWall: { items: [] },
-    mode: 'TREE',
-    setMode(mode) { this.mode = mode; },
-    photoFireworks: { start: () => assert.fail('second countdown') },
-  });
-  experience.startPhotoFireworks({ afterBlessing: true });
-  assert.equal(experience.mode, 'SCATTER');
-});
-
 test('the water reflection and star flare follow the projected tree across screen sizes', () => {
   const uniforms = Object.fromEntries([
     'u_waterLevel', 'u_starY', 'u_scatter', 'u_intro', 'u_treeVisibility', 'u_starVisibility',
@@ -50,7 +39,6 @@ test('the water reflection and star flare follow the projected tree across scree
       camera, canvas: { clientWidth: width, clientHeight: height }, mobile: width < 900,
       scatterFactor: 0, introProgress: 1, reducedMotion: true,
       compositeMat: { uniforms }, photoFireworks: { hasPhotos: false },
-      treeParticles: { starUniforms: { u_countdownVisibility: { value: 1 } } },
     });
     view._resetIntro();
     view.introProgress = 1;

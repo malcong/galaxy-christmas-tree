@@ -13,7 +13,7 @@ import { PhotoFireworks } from './PhotoFireworks.js';
 import { canvasPoint, isLandscapeRotated } from '../ui/MobileLandscape.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-const FIREWORK_COUNTDOWN_END = 3.46;
+
 
 const QUAD_VS = /* glsl */ `
 varying vec2 vUv;
@@ -103,8 +103,7 @@ export class Experience {
     this._handAim = new THREE.Vector2();
     this._reticleVisible = false;
     this.scatterFactor = 0;
-    this.countdownElapsed = null;
-    this.fireworkCountdown = false;
+    this.holdTree = false;
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.autoRotate = !this.reducedMotion;
 
@@ -189,8 +188,6 @@ export class Experience {
         // 照片烟花期间树体已隐藏，结束时直接展示散开的粒子。
         if (completion.hadPhotos) this.scatterFactor = 1;
         this.setMode('SCATTER');
-      } else if (!playing && this.fireworkCountdown) {
-        this.cancelCountdown();
       }
       this.onPhotoFireworksChange(playing, failed);
     }, undefined, this.playFireworksWithoutPhotos, this.onFireworkSound);
@@ -329,7 +326,6 @@ export class Experience {
 
   setMode(mode) {
     this.photoFireworks.stop();
-    this.cancelCountdown();
     if (mode !== 'FOCUS') {
       this.focusedPhotoId = null;
       this.hoveredPhotoId = null;
@@ -348,52 +344,15 @@ export class Experience {
     this._emitStatus();
   }
 
-  startCountdown() {
-    if (this.mode !== 'TREE') return;
-    this.treeParticles.prepareCountdown();
-    this.countdownElapsed = 0;
-    this.countdownReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  }
-
-  startPhotoFireworks({ afterBlessing = false } = {}) {
-    const photos = this.photoWall.items.map((item) => item.dataUrl).filter(Boolean);
-    if (afterBlessing && !photos.length) {
-      // 纯文字祝福已放过一次烟花，直接进入星云，避免再倒计时并重复播放。
-      this.setMode('SCATTER');
-      return false;
-    }
+  startPhotoFireworks() {
+    const photos = this.photoWall.items.map(item => item.dataUrl).filter(Boolean);
     this.setMode('TREE');
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.fireworkCountdown = this.photoFireworks.start(photos, reducedMotion, this.mobile);
-    return this.fireworkCountdown;
-  }
-
-  cancelCountdown() {
-    this.countdownElapsed = null;
-    this.fireworkCountdown = false;
-  }
-
-  _advanceCountdown(dt, treeReady) {
-    if (!this.fireworkCountdown) return;
-    if (this.countdownElapsed === null) {
-      if (treeReady) this.startCountdown();
-      return;
-    }
-    this.countdownElapsed += dt;
-    const end = this.photoFireworks.hasPhotos ? 3 : FIREWORK_COUNTDOWN_END;
-    if (this.countdownElapsed >= end) this.cancelCountdown();
+    return this.photoFireworks.start(photos, this.reducedMotion, this.mobile, true);
   }
 
   _updateTree(dt, pixelScale) {
-    const phase = this.countdownElapsed ?? -1;
-    const restore = this.fireworkCountdown ? THREE.MathUtils.smoothstep(phase, 3, FIREWORK_COUNTDOWN_END) : 0;
-    let countdown = Math.min(3, phase);
-    if (countdown >= 0 && this.countdownReducedMotion) {
-      countdown = Math.min(3, Math.floor(countdown) + 0.75);
-    }
-    const ornamentScatter = Math.max(this.scatterFactor, clamp(countdown / 0.65, 0, 1) * (1 - restore));
-    this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress, countdown, restore);
-    this.ribbonMesh.update(this.elapsed, ornamentScatter, this.lerpState.ribbonColor, this.introProgress);
+    this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress);
+    this.ribbonMesh.update(this.elapsed, this.scatterFactor, this.lerpState.ribbonColor, this.introProgress);
   }
 
   resolvePhotoAtNDC(ndcX, ndcY, padding = 0) {
@@ -805,13 +764,12 @@ export class Experience {
     u.u_starY.value = projectY(9.93);
     u.u_scatter.value = scatter;
     u.u_intro.value = this.introProgress;
-    const visible = frameTree && this.photoFireworks.hasPhotos && !this.fireworkCountdown ? 0 : 1;
+    const visible = frameTree && this.photoFireworks.hasPhotos ? 0 : 1;
     const light = visible * (1 - scatter);
-    u.u_treeVisibility.value = light * this.treeParticles.starUniforms.u_countdownVisibility.value
+    u.u_treeVisibility.value = light
       * THREE.MathUtils.smoothstep(this.introProgress, 0, 0.35)
       * (1 - THREE.MathUtils.smoothstep(this.pitch, 0.25, 0.55));
-    u.u_starVisibility.value = light * THREE.MathUtils.smoothstep(this.introProgress, 0.70, 0.81)
-      * this.treeParticles.starUniforms.u_countdownVisibility.value;
+    u.u_starVisibility.value = light * THREE.MathUtils.smoothstep(this.introProgress, 0.70, 0.81);
   }
 
   setGesturePerformanceMode(active) {
@@ -863,7 +821,7 @@ export class Experience {
   }
 
   _renderFrame(drawPhotoFireworks = true) {
-    const hideTree = drawPhotoFireworks && this.photoFireworks.hasPhotos && !this.fireworkCountdown;
+    const hideTree = drawPhotoFireworks && this.photoFireworks.hasPhotos;
     this.treeParticles.setTreeVisible(!hideTree);
     this.ribbonMesh.mesh.visible = !hideTree;
 
@@ -1017,7 +975,7 @@ export class Experience {
             this.triggerSparkAtClient(e.clientX, e.clientY);
             this.onSwipeUp();
           } else {
-            if (this.photoFireworks.hasPhotos && !this.fireworkCountdown) this.scatterFactor = 1;
+            if (this.photoFireworks.hasPhotos) this.scatterFactor = 1;
             this.setMode('TREE');
           }
         } else if (meta.moved) {
@@ -1098,7 +1056,7 @@ export class Experience {
         }
       }
 
-      if (!this.dragging.size && !this._handDetected && this.autoRotate && this.mode !== 'FOCUS' && !this.hoveredPhotoId) {
+      if (!this.dragging.size && !this._handDetected && this.autoRotate && !this.holdTree && this.mode !== 'FOCUS' && !this.hoveredPhotoId) {
         const rotSpeed = this.mode === 'SCATTER' ? 0.062 : 0.108;
         this.targetYaw += dt * rotSpeed;
       }
@@ -1114,9 +1072,7 @@ export class Experience {
           : 0.0;
       this.scatterFactor = advanceScatter(this.scatterFactor, targetScatter, dt, this.reducedMotion);
       const treeReady = this.introCompleted && this.scatterFactor < 0.03;
-      this._advanceCountdown(dt, treeReady);
-      const showReady = treeReady && !this.fireworkCountdown;
-      this.photoFireworks.update(dt, showReady, this.renderW, this.renderH, this.targetTheme.accent);
+      this.photoFireworks.update(dt, treeReady, this.renderW, this.renderH, this.targetTheme.accent);
 
       this._lerpTheme(dt);
 

@@ -325,10 +325,10 @@ test('BlessingFinale emits launch, burst, and chime sound events in sync with fi
   );
   finale.play({ fireworkText: '圣诞快乐' }, noop);
 
-  for (let now = 0; frame && now <= 8000; now += 50) frame(now);
+  for (let now = 0; frame && now <= 16000; now += 50) frame(now);
 
-  assert.equal(events.filter((e) => e.type === 'launch').length, 7);
-  assert.equal(events.filter((e) => e.type === 'burst').length, 7);
+  assert.equal(events.filter((e) => e.type === 'launch').length, 20);
+  assert.equal(events.filter((e) => e.type === 'burst').length, 20);
   assert.equal(events.filter((e) => e.type === 'chime').length, 1);
 });
 

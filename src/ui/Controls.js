@@ -14,7 +14,6 @@ import {
 const GREETING_STORAGE_KEY = 'galaxy_tree_greeting';
 const BLESSING_STORAGE_KEY = 'galaxy_tree_blessing';
 const DEFAULT_GREETING = 'Merry Christmas';
-const BLESSING_HOLD_MS = 4000;
 
 // 某些车机的无痕模式和 file:// 页面禁用了 localStorage。
 function readPreference(key) {
@@ -100,14 +99,14 @@ export class Controls {
     this.btnBlessingClose = document.getElementById('btn-blessing-close');
     this.inputBlessingTo = document.getElementById('input-blessing-to');
     this.inputBlessingBody = document.getElementById('input-blessing-body');
-    this.inputBlessingSender = document.getElementById('input-blessing-sender');
     this.inputBlessingFirework = document.getElementById('input-blessing-firework');
     this.btnBlessingSave = document.getElementById('btn-blessing-save');
     this.btnBlessingReset = document.getElementById('btn-blessing-reset');
     this.btnBlessingCancel = document.getElementById('btn-blessing-cancel');
 
-    this.blessing = sharedTree ? sharedTree.blessing : this._loadBlessing();
+    this.blessing = sharedTree ? { ...sharedTree.blessing } : this._loadBlessing();
 
+    delete this.blessing.sender; // Ignore signatures from older shared links.
     this.themeButtons = new Map();
     this.editingGreeting = false;
     this.savedGreeting = (sharedTree ? sharedTree.greeting : readPreference(GREETING_STORAGE_KEY)) || DEFAULT_GREETING;
@@ -179,7 +178,6 @@ export class Controls {
           return {
             to,
             lines,
-            sender: typeof parsed.sender === 'string' ? parsed.sender : '',
             fireworkText: typeof parsed.fireworkText === 'string' ? parsed.fireworkText : '',
           };
         }
@@ -192,11 +190,11 @@ export class Controls {
 
   _hasCustomBlessing() {
     const greeting = this.savedGreeting?.trim();
-    const { to, lines, sender, fireworkText } = this.blessing;
+    const { to, lines, fireworkText } = this.blessing;
     const recipient = to.trim();
     const message = lines.map(line => line.trim()).filter(Boolean).join('\n');
     return Boolean(
-      sender?.trim() || fireworkText?.trim() ||
+      fireworkText?.trim() ||
       (greeting && greeting !== DEFAULT_GREETING) ||
       (recipient && recipient !== DEFAULT_BLESSING.to) ||
       (message && message !== DEFAULT_BLESSING.lines.join('\n'))
@@ -212,7 +210,6 @@ export class Controls {
     this.cancelIntroPoetry();
     this.inputBlessingTo.value = this.blessing.to;
     this.inputBlessingBody.value = this.blessing.lines.join('\n');
-    this.inputBlessingSender.value = this.blessing.sender || '';
     this.inputBlessingFirework.value = this.blessing.fireworkText || '';
     this.blessingModal.classList.remove('hidden');
     this.inputBlessingBody.focus();
@@ -224,7 +221,7 @@ export class Controls {
   }
 
   _getBlessingChars(blessing = this.blessing) {
-    const text = [blessing?.to, ...(blessing?.lines || []), blessing?.sender, blessing?.fireworkText || '圣诞快乐']
+    const text = [blessing?.to, ...(blessing?.lines || []), blessing?.fireworkText || '圣诞快乐']
       .join('').replace(/\s+/g, '');
     return Array.from(new Set(text));
   }
@@ -269,30 +266,8 @@ export class Controls {
     return promise;
   }
 
-  _waitForBlessingFonts(blessing, timeoutMs = 2200) {
-    const preload = this._preloadBlessingFonts(blessing);
-    return new Promise((resolve) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          resolve(false);
-        }
-      }, timeoutMs);
-
-      preload.then((ready) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(ready);
-        }
-      });
-    });
-  }
-
   cancelIntroPoetry() {
     if (!this.plainFireworksActive) this.finale.cancel();
-    if (!this.experience.fireworkCountdown) this.experience.cancelCountdown();
     this._clearIntroPoetry();
     this._setOpeningPlaying(false);
   }
@@ -313,6 +288,7 @@ export class Controls {
   _setOpeningPlaying(playing) {
     if (Boolean(this.openingPlaying) === playing) return;
     this.openingPlaying = playing;
+    this.experience.holdTree = playing;
     this.onOpeningPlaybackChange?.();
   }
 
@@ -325,31 +301,23 @@ export class Controls {
     this._setOpeningPlaying(true);
     const runId = this.poetryRunId;
 
-    const preloadPromise = this._preloadBlessingFonts(this.blessing);
-    const fontReady = await this._waitForBlessingFonts(this.blessing, 2200);
-    if (runId !== this.poetryRunId || !this.introPoetry) return;
-
-    this.introPoetry.classList.toggle('poetry-font-ready', fontReady);
-    if (!fontReady) {
-      preloadPromise.then((ready) => {
-        if (
-          ready &&
-          runId === this.poetryRunId &&
-          this.introPoetry &&
-          !this.introPoetry.classList.contains('hidden') &&
-          !this.introPoetry.classList.contains('is-fading')
-        ) {
-          this.introPoetry.classList.add('poetry-font-ready');
-        }
-      });
-    }
-
+    const hold = 3000 + Math.random() * 2000;
     const schedule = (fn, delay) => {
-      const id = setTimeout(fn, delay);
-      this.poetryTimers.push(id);
-      return id;
+      this.poetryTimers.push(setTimeout(fn, delay));
     };
+    schedule(() => this.introPoetry.classList.add('is-fading'), hold - 550);
+    schedule(() => {
+      if (runId !== this.poetryRunId) return;
+      if (this.editingGreeting || this.experience.mode !== 'TREE' ||
+          !this.photoModal.classList.contains('hidden')) {
+        this.cancelIntroPoetry();
+        return;
+      }
+      this.startFireworks();
+    }, hold);
 
+    // Font loading must never extend the hold on a slow connection.
+    this._preloadBlessingFonts();
     this.introPoetry.classList.toggle('personal', this._hasCustomBlessing());
     this.introPoetry.classList.remove('hidden', 'is-fading');
     requestAnimationFrame(() => {
@@ -360,9 +328,10 @@ export class Controls {
     const cursor = document.createElement('span');
     cursor.className = 'typing-cursor';
 
-    const pace = this.experience.reducedMotion ? 0 : 1;
+    const charsTotal = this.blessing.to.length + this.blessing.lines.join('').length;
+    const pace = this.experience.reducedMotion ? 0 :
+      Math.min(1, (hold - 1400) / (charsTotal * 38 + this.blessing.lines.length * 120 + 160));
     let t = 80;
-    let lastCharacterAt = t;
     const toChars = Array.from(this.blessing.to || '');
     if (toChars.length) {
       toChars.forEach((_, i) => {
@@ -372,8 +341,7 @@ export class Controls {
         }, t);
         t += 36 * pace;
       });
-      lastCharacterAt = t - 36 * pace;
-      t += 160;
+      t += 160 * pace;
     }
 
     (this.blessing.lines || []).forEach((lineText) => {
@@ -383,7 +351,7 @@ export class Controls {
 
       const chars = Array.from(lineText);
       if (!chars.length) {
-        t += 90;
+        t += 90 * pace;
         return;
       }
       chars.forEach((_, ci) => {
@@ -393,34 +361,10 @@ export class Controls {
         }, t);
         t += 38 * pace;
       });
-      lastCharacterAt = t - 38 * pace;
-      t += 120;
+      t += 120 * pace;
     });
 
-    // 全文打完就移除光标，留出阅读时间后再淡出。
-    schedule(() => cursor.remove(), lastCharacterAt);
-    schedule(() => {
-      if (this.hasPersonalContent) {
-        this.introPoetry.classList.add('is-fading');
-        this.introPoetry.classList.remove('is-visible');
-      }
-      schedule(async () => {
-        if (!this._hasCustomBlessing()) {
-          const finaleRunId = this.poetryRunId;
-          await this.storedPhotosReady;
-          if (finaleRunId !== this.poetryRunId) return;
-          if (this.experience.mode !== 'TREE' || !this.experience.photoWall.items.some(photo => photo.dataUrl)) {
-            this._setOpeningPlaying(false);
-            return;
-          }
-        }
-        this._clearIntroPoetry();
-        this.finale.play(this.blessing, () => {
-          if (this.experience.mode === 'TREE') this.experience.startPhotoFireworks({ afterBlessing: true });
-          this._setOpeningPlaying(false);
-        });
-      }, 3000);
-    }, lastCharacterAt + BLESSING_HOLD_MS);
+    schedule(() => cursor.remove(), t);
   }
 
   _initGreeting() {
@@ -542,7 +486,7 @@ export class Controls {
 
   playFireworksWithoutPhotos(complete) {
     this.plainFireworksActive = true;
-    this.finale.play(this.blessing, complete, { standalone: true });
+    this.finale.play(this.blessing, complete);
   }
 
   async _loadStoredPhotos() {
@@ -942,7 +886,6 @@ export class Controls {
     this.btnBlessingReset?.addEventListener('click', () => {
       this.inputBlessingTo.value = DEFAULT_BLESSING.to;
       this.inputBlessingBody.value = DEFAULT_BLESSING.lines.join('\n');
-      this.inputBlessingSender.value = '';
       this.inputBlessingFirework.value = '';
     });
     this.btnBlessingSave?.addEventListener('click', () => {
@@ -953,7 +896,6 @@ export class Controls {
         .filter(Boolean);
       this.blessing = {
         ...(to || lines.length ? { to, lines } : DEFAULT_BLESSING),
-        sender: this.inputBlessingSender.value.trim(),
         fireworkText: this.inputBlessingFirework.value.trim(),
       };
       this._savePreference(BLESSING_STORAGE_KEY, JSON.stringify(this.blessing));

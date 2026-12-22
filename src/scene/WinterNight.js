@@ -68,7 +68,7 @@ vec3 reflection(float depth) {
 void main() {
   vec2 uv = (vUv - 0.5) * vec2(u_aspect, 1.0);
   vec3 sky = landscape(uv);
-  // 松枝在夜景中遮挡一部分天光。以投影后的树高作软遮罩，倒计时让出星空。
+  // 松枝在夜景中遮挡一部分天光。以投影后的树高作软遮罩。
   float height = max(0.1, u_starY - u_waterLevel);
   float level = (vUv.y - u_waterLevel) / height;
   float shade = 1.0 - smoothstep(0.18, 0.46, abs(uv.x) / height + level * 0.4);

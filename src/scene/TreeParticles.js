@@ -6,36 +6,12 @@ const HEIGHT = 9.5;
 const BOTTOM = 0.87;
 const TURNS = 4.15;
 const BASE_R = 3.86;
-const DIGIT_SAMPLES = 512;
-const DIGIT_PATHS = [
-  'M -30 -42 C -13 -62 31 -57 28 -31 C 27 -15 12 -7 -7 -5 C 15 -8 37 1 35 24 C 32 53 -9 60 -33 41',
-  'M -34 -32 C -26 -58 27 -62 33 -33 C 39 -10 -3 9 -31 48 Q -2 43 34 48',
-  'M -21 -25 Q -4 -34 8 -52 Q 3 -3 4 47',
-];
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const smooth = (x) => {
   const t = clamp(x, 0, 1);
   return t * t * (3 - 2 * t);
 };
-
-function createDigitTexture() {
-  const data = new Float32Array(DIGIT_SAMPLES * DIGIT_PATHS.length * 4);
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  DIGIT_PATHS.forEach((digit, row) => {
-    path.setAttribute('d', digit);
-    const length = path.getTotalLength();
-    for (let i = 0; i < DIGIT_SAMPLES; i++) {
-      const point = path.getPointAtLength(length * i / (DIGIT_SAMPLES - 1));
-      const offset = (row * DIGIT_SAMPLES + i) * 4;
-      data[offset] = point.x * 0.01;
-      data[offset + 1] = -point.y * 0.01;
-    }
-  });
-  const texture = new THREE.DataTexture(data, DIGIT_SAMPLES, DIGIT_PATHS.length, THREE.RGBAFormat, THREE.FloatType);
-  texture.needsUpdate = true;
-  return texture;
-}
 
 export function helixPoint(t, shift = 0) {
   const rem = Math.max(0, 1 - t);
@@ -86,10 +62,7 @@ uniform float u_pixelScale;
 uniform float u_sizeBoost;
 uniform float u_scatter;
 uniform float u_scatterTwist;
-uniform float u_countdown;
-uniform float u_countdownRestore;
 uniform bool u_treeVisible;
-uniform highp sampler2D u_digits;
 uniform float u_intro;
 uniform vec3 u_palette[5];
 uniform vec3 u_skyAtmo;
@@ -192,34 +165,6 @@ void main() {
       introScale = mix(0.35, 1.0, appear);
       introLead = sin(appear * 3.14159265) * (ribbon ? 2.4 : 0.54);
     }
-  }
-
-  // 仅树身粒子重组。数字随相机朝向排列，保留薄薄一层景深。
-  float digitAmount = 0.0;
-  float sparkle = 0.0;
-  if (u_countdown >= 0.0 && treeBody) {
-    float phase = min(u_countdown, 2.999);
-    int digit = int(phase);
-    float seed = fract(aPhase * 19.431 + aSpeed * 0.391);
-    int sampleId = int(seed * ${DIGIT_SAMPLES}.0);
-    sparkle = fract(aPhase * 37.127 + aSpeed * 5.391);
-    float delay = 0.12 * sparkle;
-    float fly = smoothstep(delay, delay + 0.56, fract(phase));
-    vec2 stroke = texelFetch(u_digits, ivec2(sampleId, digit), 0).rg;
-    if (digit > 0) {
-      vec2 previous = texelFetch(u_digits, ivec2(sampleId, digit - 1), 0).rg;
-      stroke = mix(previous, stroke, fly);
-    }
-
-    float aspect = projectionMatrix[1][1] / projectionMatrix[0][0];
-    float scale = mix(5.55, 6.9, smoothstep(0.5, 1.3, aspect));
-    float spreadRadius = 0.069 * sqrt(fract(aPhase * 77.75 + aSpeed * 56.33));
-    vec2 spread = vec2(cos(aPhase * 12.4), sin(aPhase * 12.4)) * spreadRadius;
-    vec3 target = vec3((stroke + spread) * scale, (seed - 0.5) * 0.7);
-    target += vec3(cos(aPhase), sin(aPhase * 2.7), sin(aPhase * 1.8)) * sin(fly * 3.14159265) * 0.48;
-    vec3 digitPos = vec3(0.0, 5.43, 0.0) + transpose(mat3(modelViewMatrix)) * target;
-    digitAmount = (digit == 0 ? fly : 1.0) * (1.0 - u_countdownRestore);
-    pTree = mix(pTree, digitPos, digitAmount);
   }
 
   // 3. 树 <-> 星云 平滑变形（u_scatter <= 0.001 时直接走快速路径跳过星云运算）
@@ -355,19 +300,10 @@ void main() {
     float foreground = smoothstep(0.35, 1.0, -clip.y / max(clip.w, 0.1));
     col *= 1.0 - outer * (0.32 + 0.14 * foreground) * (1.0 - morph);
   }
-  float digitLight = digitAmount * (1.0 - morph);
-  if (digitLight > 0.0) {
-    float glint = pow(sparkle, 8.0);
-    vec3 gold = vec3(1.0, 0.81, 0.49);
-    col = mix(col, gold * (0.18 + 3.0 * glint), digitLight);
-    float digitSize = mix(2.25, 6.7, glint) * clamp(u_pixelScale / 850.0, 0.92, 1.40);
-    gl_PointSize = mix(gl_PointSize, digitSize, digitLight);
-    v_rippleBoost *= 1.0 - digitLight;
-  }
   v_color = col;
   v_phase = aPhase;
   v_speed = aSpeed;
-  v_kind = digitLight > 0.5 ? 1 : kind;
+  v_kind = kind;
 }
 `;
 
@@ -469,7 +405,6 @@ uniform float u_time;
 uniform float u_pixelScale;
 uniform float u_scatter;
 uniform float u_intro;
-uniform float u_countdownVisibility;
 
 out float v_flash;
 
@@ -477,7 +412,7 @@ void main() {
   float morph = smoothstep(0.0, 1.0, u_scatter);
   vec3 p = mix(position, vec3(0.0, ${STAR_SCATTER_HEIGHT}, 0.0), morph);
 
-  float starP = smoothstep(0.69, 0.83, u_intro) * u_countdownVisibility;
+  float starP = smoothstep(0.69, 0.83, u_intro);
   v_flash = starP;
   if (starP <= 0.001) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -693,10 +628,7 @@ export class TreeParticles {
       u_densityNormalizer: { value: 1.45 },
       u_scatter: { value: 0 },
       u_scatterTwist: { value: 1.35 },
-      u_countdown: { value: -1 },
-      u_countdownRestore: { value: 0 },
       u_treeVisible: { value: true },
-      u_digits: { value: null },
       u_intro: { value: 0 },
       u_palette: {
         value: initialTheme.palette.map((c) => new THREE.Vector3(c[0], c[1], c[2])),
@@ -730,7 +662,6 @@ export class TreeParticles {
       u_pixelScale: { value: 500 },
       u_scatter: { value: 0 },
       u_intro: { value: 0 },
-      u_countdownVisibility: { value: 1 },
       u_starBody: { value: new THREE.Vector3(...initialTheme.starBody) },
       u_starCore: { value: new THREE.Vector3(...initialTheme.starCore) },
       u_depthOnly: { value: false },
@@ -1079,30 +1010,22 @@ export class TreeParticles {
     this.uniforms.u_pulseStrength.value = 1.0;
   }
 
-  prepareCountdown() {
-    this.uniforms.u_digits.value ??= createDigitTexture();
-  }
-
   setTreeVisible(visible) {
     this.uniforms.u_treeVisible.value = visible;
     this.starPoints.visible = visible;
     this.starDepthPoints.visible = visible;
   }
 
-  update(dt, elapsed, pixelScale, scatterFactor, introProgress = 1, countdown = -1, countdownRestore = 0) {
+  update(dt, elapsed, pixelScale, scatterFactor, introProgress = 1) {
     this.uniforms.u_time.value = elapsed;
     this.uniforms.u_pixelScale.value = pixelScale;
     this.uniforms.u_scatter.value = scatterFactor;
     this.uniforms.u_intro.value = introProgress;
-    this.uniforms.u_countdown.value = countdown;
-    this.uniforms.u_countdownRestore.value = countdownRestore;
 
     this.starUniforms.u_time.value = elapsed;
     this.starUniforms.u_pixelScale.value = pixelScale;
     this.starUniforms.u_scatter.value = scatterFactor;
     this.starUniforms.u_intro.value = introProgress;
-    this.starUniforms.u_countdownVisibility.value = 1 - smooth(countdown / 0.58) *
-      (1 - smooth(scatterFactor)) * (1 - countdownRestore);
 
     this.bigSnowUniforms.u_time.value = elapsed;
     this.bigSnowUniforms.u_pixelScale.value = pixelScale;
@@ -1134,7 +1057,7 @@ export class TreeParticles {
 
   starBodyDepthAtNDC(camera, ndcX, ndcY, width, height, hardwarePointLimit) {
     const u = this.starUniforms;
-    const reveal = smooth((u.u_intro.value - 0.69) / 0.14) * u.u_countdownVisibility.value;
+    const reveal = smooth((u.u_intro.value - 0.69) / 0.14);
     if (reveal <= 0.001) return Infinity;
 
     const star = this._starHitPoint.fromBufferAttribute(this.starGeometry.getAttribute('position'), 0);
@@ -1164,7 +1087,6 @@ export class TreeParticles {
   }
 
   dispose() {
-    this.uniforms.u_digits.value?.dispose();
     this.geometry.dispose();
     this.material.dispose();
     this.starGeometry.dispose();
