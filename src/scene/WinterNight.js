@@ -3,8 +3,7 @@ export const COMPOSITE_FS = /* glsl */ `
 uniform sampler2D u_scene;
 uniform sampler2D u_bloom;
 uniform sampler2D u_scenery;
-uniform sampler2D u_moon;
-uniform vec4 u_moonRect;
+uniform vec4 u_crescent; // 中心 UV、每屏高的半径数、单像素对应的半径比例
 uniform float u_moonVisibility;
 uniform float u_skyTime;
 uniform float u_bloomStrength;
@@ -23,15 +22,24 @@ uniform float u_scatter;
 uniform float u_intro;
 varying vec2 vUv;
 
+// 直接在输出像素上求两圆之差，避开 WebKit 对 Canvas 叠加光晕的差异。
+vec3 moonlight(vec3 sky) {
+  vec2 p = (vUv - u_crescent.xy) * vec2(u_aspect, 1.0) * u_crescent.z;
+  if (u_moonVisibility <= 0.0 || dot(p, p) >= 6.25) return sky;
+  float r = length(p);
+  float d = max(r - 1.0, 1.055 - length(p - vec2(0.39, 0.31)));
+  float aa = 0.72 * u_crescent.w;
+  float mask = 1.0 - smoothstep(-aa, aa, d);
+  float halo = (0.19 * exp(-9.0 * abs(d)) + 0.095 * exp(-1.9 * abs(d)))
+             * (1.0 - smoothstep(1.5, 2.5, r))
+             * (1.0 - smoothstep(0.12, 0.66, dot(p, vec2(0.78, 0.62))));
+  vec3 ivory = mix(vec3(1.0, 0.81, 0.51), vec3(1.0, 0.97, 0.82), smoothstep(-1.0, 0.45, p.y));
+  vec3 lit = mix(sky + vec3(1.0, 0.69, 0.38) * halo, ivory, mask);
+  return mix(sky, lit, u_moonVisibility);
+}
+
 vec3 landscape(vec2 uv) {
   vec3 night = texture2D(u_scenery, vUv).rgb;
-  // 月牙、光晕和周围的金尘一起淡出，不在星云中留下暗影。
-  if (u_moonVisibility > 0.0) {
-    vec2 offset = (vUv - u_moonRect.xy) * u_moonRect.zw;
-    if (max(abs(offset.x), abs(offset.y)) < 0.5) {
-      night += texture2D(u_moon, offset + 0.5).rgb * u_moonVisibility;
-    }
-  }
   float f = vUv.x;
   float y = vUv.y;
   float side = smoothstep(0.12, 0.46, abs(uv.x));
@@ -57,7 +65,7 @@ vec3 landscape(vec2 uv) {
   vec3 tint = vec3(0.70, 0.77, 0.88) + u_light * vec3(0.28, 0.38, 0.38);
   night *= mix(tint, vec3(1.0), smoothstep(0.07, 0.4, night.r));
   night *= (0.49 + 0.51 * side) * (1.0 - 0.34 * smoothstep(0.83, 1.0, y));
-  return mix(night + sky * 0.24, sky * 1.75 + night * 0.075, u_scatter);
+  return mix(moonlight(night) + sky * 0.24, sky * 1.75 + night * 0.075, u_scatter);
 }
 
 vec3 reflection(float depth) {

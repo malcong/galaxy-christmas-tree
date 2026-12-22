@@ -35,49 +35,6 @@ function star(ctx, x, y, radius, color) {
   ctx.fill();
 }
 
-// 月牙由两个相交圆弧围出。金尘沿椭圆轨道聚集，在暗边留出空隙。
-function createMoon(rng) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 320;
-  const ctx = canvas.getContext('2d', { alpha: false });
-  ctx.translate(160, 160);
-  ctx.globalCompositeOperation = 'lighter';
-  glow(ctx, 0, 0, 158, 158, '#d49665', 0.19);
-  ctx.rotate(-0.59);
-  ctx.beginPath();
-  const angle = Math.acos(0.26);
-  ctx.arc(0, 0, 45, angle, TAU - angle);
-  ctx.arc(23.4, 0, 45, Math.PI + angle, Math.PI - angle, true);
-  ctx.closePath();
-  ctx.shadowColor = '#fbbc5b';
-  ctx.shadowBlur = 10;
-  ctx.fillStyle = '#feb848';
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  for (let i = 0; i < 420; i++) {
-    const a = rng.between(angle, TAU - angle);
-    const r = rng.normal(44, 4);
-    ctx.globalAlpha = rng.between(0.15, 0.88);
-    ctx.fillRect(Math.cos(a) * r, Math.sin(a) * r, 1.4, 1.4);
-  }
-  ctx.globalAlpha = 1;
-  ctx.rotate(0.12);
-  for (let i = 0; i < 670; i++) {
-    const a = rng.between(0.5, 3.7);
-    const x = 101 * Math.cos(a);
-    const y = 39 * Math.sin(a) + rng.normal(0, rng.rand() * 4.2);
-    const size = rng.between(0.35, 1.65);
-    ctx.globalAlpha = rng.between(0.18, 0.9);
-    ctx.fillRect(x, y, size, size);
-  }
-  ctx.globalAlpha = 1;
-  ctx.rotate(0.47);
-  star(ctx, 11, -4, 9, '#fff1b1');
-  star(ctx, 66, -14, 5, GOLD);
-  star(ctx, -57, 59, 7, GOLD);
-  return textureFrom(canvas);
-}
-
 function firmament(ctx, rng, width) {
   const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
   for (const [t, color] of [[0,'#030618'],[0.32,'#08132f'],[0.58,'#143362'],
@@ -243,15 +200,11 @@ export function createLandscape(aspect) {
   canvas.height = Math.round(HEIGHT * scale);
   const ctx = canvas.getContext('2d', { alpha: false });
   ctx.scale(scale, scale);
-  const rng = new RNG(251225);
-  firmament(ctx, rng, width);
-  const moon = createMoon(rng);
-  for (let layer = 0; layer < 3; layer++) shore(ctx, rng, width, layer);
-  const portrait = aspect <= 1;
-  const size = 320 * (portrait ? 0.52 : Math.min(1, width / 1350));
-  const moonRect = new THREE.Vector4(portrait ? 0.863 : 0.21,
-    1 - (portrait ? 287 : 224) / HEIGHT, width / size, HEIGHT / size);
-  return { scenery: textureFrom(canvas), moon, moonRect };
+  firmament(ctx, new RNG(251225), width);
+  // 单独固定岸景种子，保留原 16:9 构图，避免天空装饰影响松林布局。
+  const shoreRng = new RNG(1176538011);
+  for (let layer = 0; layer < 3; layer++) shore(ctx, shoreRng, width, layer);
+  return textureFrom(canvas);
 }
 
 function textureFrom(canvas) {

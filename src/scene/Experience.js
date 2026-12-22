@@ -232,8 +232,7 @@ export class Experience {
         u_bloom: { value: null },
         u_bloomStrength: { value: 0.62 },
         u_scenery: { value: null },
-        u_moon: { value: null },
-        u_moonRect: { value: null },
+        u_crescent: { value: new THREE.Vector4() },
         u_moonVisibility: { value: 0 },
         u_skyTime: { value: 0 },
         u_light: { value: new THREE.Vector3() },
@@ -793,12 +792,8 @@ export class Experience {
     if (this.landscapeAspect !== aspect) {
       this.landscapeAspect = aspect;
       const u = this.compositeMat.uniforms;
-      const { scenery, moon, moonRect } = createLandscape(aspect);
       u.u_scenery.value?.dispose();
-      u.u_moon.value?.dispose();
-      u.u_scenery.value = scenery;
-      u.u_moon.value = moon;
-      u.u_moonRect.value = moonRect;
+      u.u_scenery.value = createLandscape(aspect);
     }
 
     const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
@@ -827,6 +822,11 @@ export class Experience {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.compositeMat.uniforms.u_aspect.value = w / h;
+    const tallScreen = aspect <= 1;
+    const radius = tallScreen ? Math.min(w * 0.062, h * 0.03) : Math.min(w * 0.033, h * 0.048);
+    this.compositeMat.uniforms.u_crescent.value.set(
+      tallScreen ? 0.863 : 0.21, tallScreen ? 0.68 : 0.75, h / radius, 1 / radius
+    );
   }
 
   _renderFrame(drawPhotoFireworks = true) {
@@ -1144,7 +1144,6 @@ export class Experience {
     this.extractMat.dispose();
     this.blurMat.dispose();
     this.compositeMat.uniforms.u_scenery.value.dispose();
-    this.compositeMat.uniforms.u_moon.value.dispose();
     this.compositeMat.dispose();
     this.quadMesh.geometry.dispose();
     this.treeParticles.dispose();
