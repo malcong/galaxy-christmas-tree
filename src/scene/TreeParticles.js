@@ -307,10 +307,12 @@ void main() {
     col *= kind == 4 ? 0.57 : 0.78;
   }
   if (morph > 0.0 && kind != 4 && kind != 5 && kind != 12) {
-    float band = 0.5 + 0.5 * cos(0.70 * length(aScatterPos.xz) + aPhase * 0.35);
-    vec3 stars = mix(vec3(0.28, 0.54, 1.00), u_palette[0] * 0.55, band);
-    col = mix(col, col * 0.27 + stars * aColorSpec.y * 1.62, morph);
-    gl_PointSize *= 1.0 + (kind == 8 ? 0.28 : 0.05) * morph;
+    float radius = length(aScatterPos.xz);
+    float band = smoothstep(-0.65, 0.7, cos(0.70 * radius + aPhase * 0.35));
+    float flare = smoothstep(0.94, 1.0, sin(aPhase * 29.0 + u_time * 1.65 - radius * 1.2));
+    vec3 stars = mix(vec3(0.13, 0.57, 1.65), u_palette[0] * vec3(0.82, 0.51, 0.44), band);
+    col = mix(col, col * 0.19 + stars * aColorSpec.y * (1.85 + flare), morph);
+    gl_PointSize *= 1.0 + (0.14 + 0.52 * flare + (kind == 8 ? 0.26 : 0.0)) * morph;
   }
 
   // 大气透视：远端粒子略暗并向主题夜空色调融合，增强空间纵深感
@@ -797,7 +799,7 @@ export class TreeParticles {
       const radius = 0.32 + 14.8 * Math.pow(rGen.rand(), 0.90);
       const inArm = rGen.rand() < 0.75;
       const angle = rGen.int(3) * TAU / 3 + Math.log1p(radius) * 2.72
-        + rGen.normal(0, inArm ? 0.16 : 1.5);
+        + rGen.normal(0, inArm ? 0.12 : 1.5);
       const thick = 0.16 + Math.exp(-radius * 0.63) + radius * (inArm ? 0.026 : 0.14);
       return [radius * Math.cos(angle), STAR_SCATTER_HEIGHT + rGen.normal(0, thick), radius * Math.sin(angle)];
     };

@@ -3,6 +3,7 @@ export const COMPOSITE_FS = /* glsl */ `
 uniform sampler2D u_scene;
 uniform sampler2D u_bloom;
 uniform sampler2D u_scenery;
+uniform sampler2D u_nebula;
 uniform vec4 u_crescent; // 中心 UV、每屏高的半径数、单像素对应的半径比例
 uniform float u_moonVisibility;
 uniform float u_skyTime;
@@ -65,7 +66,12 @@ vec3 landscape(vec2 uv) {
   vec3 tint = vec3(0.70, 0.77, 0.88) + u_light * vec3(0.28, 0.38, 0.38);
   night *= mix(tint, vec3(1.0), smoothstep(0.07, 0.4, night.r));
   night *= (0.49 + 0.51 * side) * (1.0 - 0.34 * smoothstep(0.83, 1.0, y));
-  return mix(moonlight(night) + sky * 0.24, sky * 1.75 + night * 0.075, u_scatter);
+  vec3 landscapeColor = moonlight(night) + sky * 0.24;
+  if (u_scatter <= 0.0) return landscapeColor;
+  vec2 field = uv / vec2(max(2.0, u_aspect), max(1.0, u_aspect * 0.5));
+  field *= 0.95 + 0.012 * sin(t * 0.18);
+  vec3 dust = texture2D(u_nebula, field + 0.5).rgb;
+  return mix(landscapeColor, dust + sky * 0.82, u_scatter);
 }
 
 vec3 reflection(float depth) {

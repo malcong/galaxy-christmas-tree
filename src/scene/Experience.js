@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { THEMES, QUALITY_PRESETS } from '../config/themes.js';
 import { advanceScatter, frameSeconds, PRELUDE_SECONDS, treeGrowth } from './ShowTiming.js';
 import { autoPlan, fitRenderSize, FrameBudget } from './AdaptiveQuality.js';
-import { createLandscape } from './SnowLandscape.js';
+import { createLandscape, createNebula } from './SnowLandscape.js';
 import { COMPOSITE_FS } from './WinterNight.js';
 import { TreeParticles } from './TreeParticles.js';
 import { RibbonMesh } from './RibbonMesh.js';
@@ -232,6 +232,7 @@ export class Experience {
         u_bloom: { value: null },
         u_bloomStrength: { value: 0.62 },
         u_scenery: { value: null },
+        u_nebula: { value: createNebula() },
         u_crescent: { value: new THREE.Vector4() },
         u_moonVisibility: { value: 0 },
         u_skyTime: { value: 0 },
@@ -1144,6 +1145,7 @@ export class Experience {
     this.extractMat.dispose();
     this.blurMat.dispose();
     this.compositeMat.uniforms.u_scenery.value.dispose();
+    this.compositeMat.uniforms.u_nebula.value.dispose();
     this.compositeMat.dispose();
     this.quadMesh.geometry.dispose();
     this.treeParticles.dispose();

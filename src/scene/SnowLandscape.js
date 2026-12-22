@@ -213,3 +213,38 @@ function textureFrom(canvas) {
   texture.generateMipmaps = false;
   return texture;
 }
+
+// 远处的星际云只烘焙一次，横屏两翼仍有细密的星团。
+export function createNebula() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1536;
+  canvas.height = 768;
+  const ctx = canvas.getContext('2d');
+  const rng = new RNG(241224);
+  ctx.fillStyle = '#020313';
+  ctx.fillRect(0, 0, 1536, 768);
+  ctx.globalCompositeOperation = 'screen';
+  const spine = x => 384 - (x - 768) * 0.28 + 63 * Math.sin(x * 0.009);
+  for (let i = 0; i < 880; i++) {
+    const x = rng.between(-80, 1616);
+    const lane = i % 3;
+    const y = spine(x) + (lane - 1) * 86 + rng.normal(0, 34) + 30 * Math.sin(x * 0.024 + lane);
+    const r = 8 + 156 * rng.rand() ** 3;
+    glow(ctx, x, y, r, r * 0.78, ['#674bec', '#187ce5', '#dd528e'][lane], 0.046);
+  }
+  glow(ctx, 768, 384, 330, 210, '#883fc1', 0.32);
+  glow(ctx, 768, 384, 126, 93, '#ff9759', 0.52);
+  for (let i = 0; i < 10500; i++) {
+    const x = rng.rand() * 1536;
+    const y = i % 2 ? rng.rand() * 768 : spine(x) + rng.normal(0, 78);
+    const r = 0.6 + rng.rand() ** 6 * 1.35;
+    ctx.globalAlpha = rng.between(0.08, 0.54);
+    ctx.fillStyle = i % 4 ? '#acdfff' : '#ffcfaf';
+    ctx.fillRect(x, y, r, r);
+  }
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < 54; i++) {
+    star(ctx, rng.rand() * 1536, rng.rand() * 768, 2 + 7 * rng.rand() ** 3, i % 3 ? ICE : GOLD);
+  }
+  return textureFrom(canvas);
+}
