@@ -13,12 +13,6 @@ https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100187
 03  Up on a Housetop — 屋顶上的圣诞老人
 https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100365
 
-04  Deck the Halls B — 装饰大厅
-https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100368
-
-05  We Wish you a Merry Christmas — 祝你圣诞快乐
-https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100369
-
 本项目对上述录音做了响度调整和 80 毫秒淡入，并转码为 128 kbps 立体声 MP3。
 Changes made for this project include loudness normalization, an 80 ms fade-in
 and re-encoding as 128 kbps stereo MP3 at 44.1 kHz.
