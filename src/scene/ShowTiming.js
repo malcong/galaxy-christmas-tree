@@ -10,3 +10,9 @@ export function advanceScatter(current, target, dt, reducedMotion) {
   const step = reducedMotion ? 1 : dt / 1.36;
   return current + Math.max(-step, Math.min(step, target - current));
 }
+
+export const PRELUDE_SECONDS = 2;
+export function treeGrowth(elapsed, reducedMotion) {
+  if (reducedMotion) return 1;
+  return Math.min(1, Math.max(0, (elapsed - PRELUDE_SECONDS) / 3.35));
+}

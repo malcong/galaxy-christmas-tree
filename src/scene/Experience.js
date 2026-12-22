@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { THEMES, QUALITY_PRESETS } from '../config/themes.js';
-import { advanceScatter, frameSeconds } from './ShowTiming.js';
+import { advanceScatter, frameSeconds, PRELUDE_SECONDS, treeGrowth } from './ShowTiming.js';
 import { autoPlan, fitRenderSize, FrameBudget } from './AdaptiveQuality.js';
 import { createLandscape } from './SnowLandscape.js';
 import { COMPOSITE_FS } from './WinterNight.js';
@@ -107,7 +107,6 @@ export class Experience {
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.autoRotate = !this.reducedMotion;
 
-    this.introDuration = this.reducedMotion ? 0.01 : 3.35;
     this._resetIntro();
     this.lastPortrait = this._isPortraitPhone();
 
@@ -351,7 +350,8 @@ export class Experience {
   }
 
   _updateTree(dt, pixelScale) {
-    this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress);
+    this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress,
+      this.reducedMotion ? 1 : this.introElapsed / PRELUDE_SECONDS);
     this.ribbonMesh.update(this.elapsed, this.scatterFactor, this.lerpState.ribbonColor, this.introProgress);
   }
 
@@ -1038,7 +1038,7 @@ export class Experience {
       // 开场生长动画推进
       if (this.introProgress < 1) {
         this.introElapsed += dt;
-        this.introProgress = Math.min(1, this.introElapsed / this.introDuration);
+        this.introProgress = treeGrowth(this.introElapsed, this.reducedMotion);
 
         if (!this.introStarBurstDone && this.introProgress >= 0.78 && !this.reducedMotion) {
           this.introStarBurstDone = true;

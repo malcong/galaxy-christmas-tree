@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { Experience } from '../src/scene/Experience.js';
-import { advanceScatter, frameSeconds } from '../src/scene/ShowTiming.js';
+import { advanceScatter, frameSeconds, treeGrowth } from '../src/scene/ShowTiming.js';
 import { TreeParticles } from '../src/scene/TreeParticles.js';
 import { THEMES } from '../src/config/themes.js';
 
@@ -66,4 +66,12 @@ test('the new branch tiers and spiral arms have finite coordinates at each quali
     }
   }
   tree.dispose();
+});
+
+test('the first two seconds belong to drifting particles on first play and replay', () => {
+  for (const time of [0, 0.5, 1.999, 2]) assert.equal(treeGrowth(time, false), 0);
+  assert.ok(Math.abs(treeGrowth(3.675, false) - .5) < 1e-6);
+  assert.equal(treeGrowth(5.36, false), 1);
+  assert.equal(treeGrowth(0, true), 1);
+  assert.equal(treeGrowth(0, false), 0);
 });

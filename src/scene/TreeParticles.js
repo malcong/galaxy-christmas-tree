@@ -64,6 +64,7 @@ uniform float u_scatter;
 uniform float u_scatterTwist;
 uniform bool u_treeVisible;
 uniform float u_intro;
+uniform float u_prelude;
 uniform vec3 u_palette[5];
 uniform vec3 u_skyAtmo;
 uniform vec3 u_pulseOrigin;
@@ -131,10 +132,13 @@ void main() {
   float introFade = 1.0;
   float introLead = 0.0;
   float introScale = 1.0;
+  float drift = 0.0;
+  float dustLight = 0.0;
+  vec3 dustTint = vec3(0.0);
 
   if (u_intro < 0.999) {
     if (kind == 4 || kind == 5 || kind == 12) {
-      introFade = smoothstep(0.0, 0.22, u_intro);
+      introFade = smoothstep(0.0, 0.36, u_prelude);
     } else if (kind == 0 || kind == 6 || kind == 7 || kind == 14) {
       float floorP = smoothstep(0.0, 0.26, u_intro);
       if (floorP <= 0.001) {
@@ -152,14 +156,39 @@ void main() {
       float front = smoothstep(0.025, 0.745, u_intro);
       float appear = ribbon ? smoothstep(h - 0.022, h + 0.024, front + 0.025 * smoothstep(0.93, 1.0, front))
         : smoothstep(h - 0.17, h + 0.12, front * 1.14 - 0.075 * sin(aPhase));
-      if (appear <= 0.001) {
+      appear *= smoothstep(0.0, 0.105, u_intro);
+      if (!ribbon && appear > 0.001) {
+        pTree.xz = rot2(pTree.xz * mix(1.55, 1.0, appear), (1.0 - appear) * 1.55);
+        pTree.y -= (1.0 - appear) * 0.8;
+      }
+      // Reuse a sparse subset of the canopy. Each grain follows an inclined
+      // orbit until its own branch opens, then settles into its tree position.
+      float seed = fract(aPhase * 17.139 + 0.43 * aSpeed);
+      if (treeBody && seed < 0.24 && u_intro < 0.76) {
+        float along = fract(aPhase * 3.71 + aScatterPos.y * 0.37);
+        float arm = floor(seed * 12.5);
+        float t = u_prelude;
+        float arc = arm * 2.0944 + 3.4 * t - along * 4.8;
+        float spread = fract(aPhase * 53.1);
+        float jitter = 0.04 + 1.1 * spread * spread * spread;
+        float radius = (1.15 + 5.55 * along) * (1.0 - 0.58 * smoothstep(0.0, 0.50, u_intro));
+        vec3 orbit = vec3(radius * cos(arc), 0.0, radius * sin(arc));
+        orbit.y = 0.31 * orbit.z + 0.65 * sin(arc * 2.0 + t * 2.4);
+        orbit.xy = rot2(orbit.xy, -0.24 - 0.12 * sin(t * 3.0));
+        orbit += jitter * vec3(cos(aPhase * 102.0), sin(aPhase * 71.0), sin(aPhase * 57.0));
+        orbit.y += 5.24 + 0.32 * sin(t * 3.6) - 1.9 * smoothstep(0.0, 0.42, u_intro);
+        float settle = smoothstep(0.23 * h, 0.24 + 0.52 * h, u_intro);
+        drift = 1.0 - settle;
+        pTree = mix(orbit, pTree, settle);
+        dustLight = smoothstep(0.05, 0.56, u_prelude) * (1.0 - 0.68 * along)
+          * (0.52 + 0.48 * sin(aPhase * 46.0 + t * 6.0));
+        dustTint = arm < 0.5 ? vec3(3.6, 1.87, 0.44) :
+          (arm < 1.5 ? vec3(0.57, 1.52, 3.0) : vec3(3.0, 1.3, 1.46));
+      }
+      if (appear <= 0.001 && drift <= 0.001) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;
         return;
-      }
-      if (!ribbon) {
-        pTree.xz = rot2(pTree.xz * mix(1.55, 1.0, appear), (1.0 - appear) * 1.55);
-        pTree.y -= (1.0 - appear) * 0.8;
       }
       introFade = appear;
       introScale = mix(0.35, 1.0, appear);
@@ -299,6 +328,11 @@ void main() {
     float outer = smoothstep(6.8, 13.0, length(position.xz));
     float foreground = smoothstep(0.35, 1.0, -clip.y / max(clip.w, 0.1));
     col *= 1.0 - outer * (0.32 + 0.14 * foreground) * (1.0 - morph);
+  }
+  if (drift > 0.0) {
+    float glint = fract(aPhase * 97.0);
+    gl_PointSize = mix(gl_PointSize, clamp((0.062 + 0.13 * glint) * u_pixelScale / clip.w, 1.5, 9.0), drift);
+    col = mix(col, dustTint * dustLight * (0.5 + glint), drift);
   }
   v_color = col;
   v_phase = aPhase;
@@ -630,6 +664,7 @@ export class TreeParticles {
       u_scatterTwist: { value: 1.35 },
       u_treeVisible: { value: true },
       u_intro: { value: 0 },
+      u_prelude: { value: 0 },
       u_palette: {
         value: initialTheme.palette.map((c) => new THREE.Vector3(c[0], c[1], c[2])),
       },
@@ -1016,11 +1051,12 @@ export class TreeParticles {
     this.starDepthPoints.visible = visible;
   }
 
-  update(dt, elapsed, pixelScale, scatterFactor, introProgress = 1) {
+  update(dt, elapsed, pixelScale, scatterFactor, introProgress = 1, prelude = 1) {
     this.uniforms.u_time.value = elapsed;
     this.uniforms.u_pixelScale.value = pixelScale;
     this.uniforms.u_scatter.value = scatterFactor;
     this.uniforms.u_intro.value = introProgress;
+    this.uniforms.u_prelude.value = prelude;
 
     this.starUniforms.u_time.value = elapsed;
     this.starUniforms.u_pixelScale.value = pixelScale;
