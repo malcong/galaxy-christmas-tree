@@ -232,6 +232,9 @@ export class Experience {
         u_bloom: { value: null },
         u_bloomStrength: { value: 0.62 },
         u_scenery: { value: null },
+        u_moon: { value: null },
+        u_moonRect: { value: null },
+        u_moonVisibility: { value: 0 },
         u_skyTime: { value: 0 },
         u_light: { value: new THREE.Vector3() },
         u_waterLevel: { value: 0.24 },
@@ -764,6 +767,8 @@ export class Experience {
     u.u_starY.value = projectY(9.93);
     u.u_scatter.value = scatter;
     u.u_intro.value = this.introProgress;
+    u.u_moonVisibility.value = THREE.MathUtils.smoothstep(this.introProgress, 0.08, 0.45)
+      * (1 - THREE.MathUtils.smoothstep(scatter, 0, 0.75));
     const visible = frameTree && this.photoFireworks.hasPhotos ? 0 : 1;
     const light = visible * (1 - scatter);
     u.u_treeVisibility.value = light
@@ -787,9 +792,13 @@ export class Experience {
     const aspect = cssW / cssH;
     if (this.landscapeAspect !== aspect) {
       this.landscapeAspect = aspect;
-      const scenery = this.compositeMat.uniforms.u_scenery;
-      scenery.value?.dispose();
-      scenery.value = createLandscape(aspect);
+      const u = this.compositeMat.uniforms;
+      const { scenery, moon, moonRect } = createLandscape(aspect);
+      u.u_scenery.value?.dispose();
+      u.u_moon.value?.dispose();
+      u.u_scenery.value = scenery;
+      u.u_moon.value = moon;
+      u.u_moonRect.value = moonRect;
     }
 
     const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
@@ -1135,6 +1144,7 @@ export class Experience {
     this.extractMat.dispose();
     this.blurMat.dispose();
     this.compositeMat.uniforms.u_scenery.value.dispose();
+    this.compositeMat.uniforms.u_moon.value.dispose();
     this.compositeMat.dispose();
     this.quadMesh.geometry.dispose();
     this.treeParticles.dispose();

@@ -36,10 +36,11 @@ function star(ctx, x, y, radius, color) {
 }
 
 // 月牙由两个相交圆弧围出。金尘沿椭圆轨道聚集，在暗边留出空隙。
-function moon(ctx, rng, x, y, scale) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(scale, scale);
+function createMoon(rng) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 320;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  ctx.translate(160, 160);
   ctx.globalCompositeOperation = 'lighter';
   glow(ctx, 0, 0, 158, 158, '#d49665', 0.19);
   ctx.rotate(-0.59);
@@ -74,10 +75,10 @@ function moon(ctx, rng, x, y, scale) {
   star(ctx, 11, -4, 9, '#fff1b1');
   star(ctx, 66, -14, 5, GOLD);
   star(ctx, -57, 59, 7, GOLD);
-  ctx.restore();
+  return textureFrom(canvas);
 }
 
-function firmament(ctx, rng, width, portrait) {
+function firmament(ctx, rng, width) {
   const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
   for (const [t, color] of [[0,'#030618'],[0.32,'#08132f'],[0.58,'#143362'],
     [0.705,'#235174'],[0.71,'#0e2848'],[0.85,'#060c20'],[1,'#020510']]) {
@@ -118,8 +119,6 @@ function firmament(ctx, rng, width, portrait) {
     ctx.fillRect(f * width, arc(f) + drift, r, r);
   }
   ctx.globalAlpha = 1;
-  if (!portrait) moon(ctx, rng, width * 0.21, 224, Math.min(1, width / 1350));
-  else moon(ctx, rng, width * 0.863, 287, 0.52);
   ctx.globalCompositeOperation = 'source-over';
 }
 
@@ -245,8 +244,17 @@ export function createLandscape(aspect) {
   const ctx = canvas.getContext('2d', { alpha: false });
   ctx.scale(scale, scale);
   const rng = new RNG(251225);
-  firmament(ctx, rng, width, aspect <= 1);
+  firmament(ctx, rng, width);
+  const moon = createMoon(rng);
   for (let layer = 0; layer < 3; layer++) shore(ctx, rng, width, layer);
+  const portrait = aspect <= 1;
+  const size = 320 * (portrait ? 0.52 : Math.min(1, width / 1350));
+  const moonRect = new THREE.Vector4(portrait ? 0.863 : 0.21,
+    1 - (portrait ? 287 : 224) / HEIGHT, width / size, HEIGHT / size);
+  return { scenery: textureFrom(canvas), moon, moonRect };
+}
+
+function textureFrom(canvas) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.minFilter = THREE.LinearFilter;
   texture.generateMipmaps = false;

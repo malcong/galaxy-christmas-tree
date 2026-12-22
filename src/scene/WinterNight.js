@@ -3,6 +3,9 @@ export const COMPOSITE_FS = /* glsl */ `
 uniform sampler2D u_scene;
 uniform sampler2D u_bloom;
 uniform sampler2D u_scenery;
+uniform sampler2D u_moon;
+uniform vec4 u_moonRect;
+uniform float u_moonVisibility;
 uniform float u_skyTime;
 uniform float u_bloomStrength;
 uniform float u_exposure;
@@ -22,6 +25,13 @@ varying vec2 vUv;
 
 vec3 landscape(vec2 uv) {
   vec3 night = texture2D(u_scenery, vUv).rgb;
+  // 月牙、光晕和周围的金尘一起淡出，不在星云中留下暗影。
+  if (u_moonVisibility > 0.0) {
+    vec2 offset = (vUv - u_moonRect.xy) * u_moonRect.zw;
+    if (max(abs(offset.x), abs(offset.y)) < 0.5) {
+      night += texture2D(u_moon, offset + 0.5).rgb * u_moonVisibility;
+    }
+  }
   float f = vUv.x;
   float y = vUv.y;
   float side = smoothstep(0.12, 0.46, abs(uv.x));

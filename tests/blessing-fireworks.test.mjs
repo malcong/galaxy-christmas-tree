@@ -129,13 +129,13 @@ function mockOpening(t) {
   });
 }
 
-for (const sample of [0, .5, .999]) {
-  test('holds rotation and launches one uninterrupted show at ' + (3000 + 2000 * sample) + ' ms', async t => {
+for (const sample of [0, .5, 1199 / 1200]) {
+  test('holds rotation and launches one uninterrupted show at ' + (1800 + 1200 * sample) + ' ms', async t => {
     const controls = mockOpening(t);
     if (sample === .5) controls.blessing = controls._loadBlessing();
     t.mock.method(Math, 'random', () => sample);
     await controls.playIntroPoetry();
-    t.mock.timers.tick(2999 + 2000 * sample);
+    t.mock.timers.tick(1799 + 1200 * sample);
     assert.ok(controls.poetryLinesEl.children[0].textContent.length);
     assert.equal(controls.experience.holdTree, true);
     assert.equal(controls.experience.startPhotoFireworks.mock.callCount(), 0);

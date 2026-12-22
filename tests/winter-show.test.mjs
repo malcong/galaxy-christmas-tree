@@ -31,7 +31,7 @@ test('a partial galaxy transition can reverse smoothly or skip with reduced moti
 
 test('the water reflection and star flare follow the projected tree across screen sizes', () => {
   const uniforms = Object.fromEntries([
-    'u_waterLevel', 'u_starY', 'u_scatter', 'u_intro', 'u_treeVisibility', 'u_starVisibility',
+    'u_moonVisibility', 'u_waterLevel', 'u_starY', 'u_scatter', 'u_intro', 'u_treeVisibility', 'u_starVisibility',
   ].map(key => [key, {}]));
   for (const [width, height] of [[375, 667], [390, 844], [768, 1024], [1440, 900], [844, 390]]) {
     const camera = new THREE.PerspectiveCamera(47, width / height, 0.1, 180);
@@ -41,9 +41,12 @@ test('the water reflection and star flare follow the projected tree across scree
       compositeMat: { uniforms }, photoFireworks: { hasPhotos: false },
     });
     view._resetIntro();
+    view._updateCamera();
+    assert.equal(uniforms.u_moonVisibility.value, 0);
     view.introProgress = 1;
     view._updateCamera();
     camera.updateMatrixWorld();
+    assert.equal(uniforms.u_moonVisibility.value, 1);
     const project = y => 0.5 + 0.5 * new THREE.Vector3(0, y, 0).project(camera).y;
     assert.ok(Math.abs(project(9.93) - uniforms.u_starY.value) < 1e-6);
     assert.ok(Math.abs(project(0) - uniforms.u_waterLevel.value) < 1e-6);
@@ -52,6 +55,7 @@ test('the water reflection and star flare follow the projected tree across scree
     view.scatterFactor = 1;
     view._updateCamera();
     assert.equal(uniforms.u_starVisibility.value, 0);
+    assert.equal(uniforms.u_moonVisibility.value, 0);
     assert.equal(uniforms.u_treeVisibility.value, 0);
   }
 });

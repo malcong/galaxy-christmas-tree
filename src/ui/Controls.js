@@ -301,7 +301,7 @@ export class Controls {
     this._setOpeningPlaying(true);
     const runId = this.poetryRunId;
 
-    const hold = 3000 + Math.random() * 2000;
+    const hold = 1800 + Math.random() * 1200;
     const schedule = (fn, delay) => {
       this.poetryTimers.push(setTimeout(fn, delay));
     };
