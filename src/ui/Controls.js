@@ -120,7 +120,7 @@ export class Controls {
     this.applyThemeUI(this.experience.themeId);
     this.syncRotateUI();
     this.syncModeUI();
-    this.syncFullscreenUI();
+    this.startImmersive();
     this.syncSoundUI();
     this.sound?.setOnChange?.(() => this.syncSoundUI());
     if (sharedTree) {
@@ -716,10 +716,19 @@ export class Controls {
     }
   }
 
+  startImmersive() {
+    this.viewportOnly = true;
+    this.retryOnTap = true;
+    this.syncFullscreenUI();
+    // 允许自动全屏的浏览器可直接进入，其余浏览器保留铺满视口的状态。
+    void enterFullscreen();
+  }
+
   syncFullscreenUI() {
     if (getFullscreenElement()) this.viewportOnly = false;
     const active = Boolean(getFullscreenElement() || this.viewportOnly);
-    this.lastFullscreenTap = null;
+    if (!active) this.lastFullscreenTap = null;
+    if (!this.viewportOnly) this.retryOnTap = false;
     document.body.classList.toggle('scene-fullscreen', active);
     this._syncCamPreview();
     if (active) {
@@ -734,6 +743,10 @@ export class Controls {
 
   handleFullscreenTap({ timeStamp, clientX, clientY }) {
     if (!document.body.classList.contains('scene-fullscreen')) return false;
+    if (this.retryOnTap) {
+      this.retryOnTap = false;
+      void enterFullscreen();
+    }
     const last = this.lastFullscreenTap;
     if (last && timeStamp - last.timeStamp < 400 &&
         Math.hypot(clientX - last.clientX, clientY - last.clientY) < 44) {
@@ -802,7 +815,7 @@ export class Controls {
   }
 
   async _toggleFullscreen() {
-    if (this.viewportOnly) {
+    if (this.viewportOnly && !getFullscreenElement()) {
       this.viewportOnly = false;
     } else if (getFullscreenElement()) {
       await exitFullscreen();

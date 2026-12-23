@@ -59,6 +59,7 @@ async function start() {
   const localServer = offline && location.protocol === 'http:' && !document.getElementById('offline-assets');
   const loopback = ['127.0.0.1', 'localhost'].includes(location.hostname);
   if (localServer && loopback && location.search === '?control') {
+    document.body.classList.remove('scene-fullscreen');
     const { startController } = await import('./interaction/CabinLink.js');
     return startController();
   }
@@ -189,6 +190,7 @@ async function start() {
 }
 
 start().catch((err) => {
+  document.body.classList.remove('scene-fullscreen');
   console.error(err);
   showFatalError(err?.message || '初始化 WebGL 渲染环境失败，请检查浏览器硬件加速设置。');
 });

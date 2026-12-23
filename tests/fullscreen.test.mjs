@@ -56,3 +56,23 @@ test('system exit leaves a previously collapsed camera preview closed', async t 
   assert.equal(classes.has('scene-fullscreen'), false);
   assert.deepEqual(preview, [false, false]);
 });
+
+test('blocked startup retries on first tap and preserves double tap across fullscreenchange', async t => {
+  const { controls, classes } = setup(t, true);
+  let attempts = 0;
+  document.documentElement.requestFullscreen = async function () {
+    if (++attempts === 1) throw new Error('activation required');
+    document.fullscreenElement = this;
+  };
+  controls.startImmersive();
+  assert.ok(classes.has('scene-fullscreen'));
+  const tap = timeStamp => controls.handleFullscreenTap({ timeStamp, clientX: 40, clientY: 20 });
+  tap(100);
+  controls.syncFullscreenUI();
+  assert.equal(document.fullscreenElement, document.documentElement);
+  tap(300);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(classes.has('scene-fullscreen'), false);
+  assert.equal(tap(600), false);
+  assert.equal(attempts, 2);
+});
