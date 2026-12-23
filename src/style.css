@@ -1121,7 +1121,7 @@ a.tool-btn {
 .music-volume output { width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
 .music-credit { text-align: center; }
 
-@media (max-width: 1050px) {
+@media (max-width: 1220px) {
   #theme-name { display: none; }
   .theme-group { gap: 3px; }
   .theme-group .theme-dot { width: 20px; height: 20px; }
@@ -1185,7 +1185,6 @@ a.tool-btn {
 @media (max-width: 385px) {
   .utilities { gap: 6px; }
   .utilities .landscape-toggle { padding-inline: 8px; }
-  .utilities .landscape-toggle:not([hidden]) + #btn-full { display: none; }
 }
 .landscape-rotated .greeting { font-size: min(6.7vh, 11vw); }
 .landscape-rotated .greeting.custom { font-size: min(4vh, 7vw); }
@@ -1299,4 +1298,14 @@ a.tool-btn {
 @keyframes starglow { 50% { opacity: .86; } }
 @media (prefers-reduced-motion: reduce) {
   .letter-dust { animation: none; }
+}
+
+/* 窄横屏把配色移到全屏键上方，给中央操作栏留出触控间距。 */
+@media (orientation: landscape) and (max-width: 990px) {
+  .themes { position: relative; }
+  .themes .theme-group {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 24px);
+  }
 }

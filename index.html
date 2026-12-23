@@ -30,9 +30,6 @@
         </button>
       </div>
       <button id="btn-landscape" class="glass landscape-toggle" type="button" hidden>横屏</button>
-      <button id="btn-full" class="glass round-btn" type="button" title="切换全屏 (F)" aria-label="切换全屏">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="expand" d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><path class="shrink" d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></svg>
-      </button>
       <button id="btn-toolbar-show" class="glass round-btn toolbar-restore" type="button" title="场景设置 (H)" aria-label="展开设置" aria-controls="settings" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="m10 3 .5-1h3l.6 2 2.3 1 2-.9 2 2-.9 2 1 2.3 2 .6v3l-2 .6-1 2.3.9 2-2 2-2-.9-2.3 1-.6 2h-3l-.6-2-2.3-1-2 .9-2-2 .9-2-1-2.3-2-.6v-3l2-.6 1-2.3-.9-2 2-2 2 .9 2.3-1Z" transform="translate(1 .5) scale(.92)"/>
@@ -87,6 +84,9 @@
 
   <footer class="stage-controls">
     <div class="themes">
+      <button id="btn-full" class="glass round-btn" type="button" title="切换全屏 (F)" aria-label="切换全屏">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="expand" d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><path class="shrink" d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></svg>
+      </button>
       <div id="theme-group" class="theme-group" role="group" aria-label="主题配色切换"></div>
       <span id="theme-name"></span>
     </div>
