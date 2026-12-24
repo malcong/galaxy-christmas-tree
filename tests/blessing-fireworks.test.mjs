@@ -44,12 +44,15 @@ test('the show without photos mixes single and consecutive bursts half a second 
   for (const [width, height, count, minRadius] of [[390, 844, 14, 90], [1280, 720, 16, 155]]) {
     let now = 0;
     let radius = 0;
+    const greetingSizes = [];
     const flashes = new Map();
     const ctx = {
       createRadialGradient: () => ({ addColorStop: noop }),
       measureText: () => ({ width: 30 }),
       getImageData: () => ({ data: [] }),
-      setTransform: noop, clearRect: noop, fillRect: noop, fillText: noop, strokeText: noop,
+      setTransform: noop, clearRect: noop, fillRect: noop, fillText(text) {
+        if (text === '圣诞快乐') greetingSizes.push(parseFloat(this.font.split(' ')[1]));
+      }, strokeText: noop,
       beginPath: noop, moveTo: noop, lineTo: noop, stroke: noop,
       drawImage(_sprite, left, top, diameter) {
         const x = Math.round(left + diameter / 2);
@@ -72,6 +75,7 @@ test('the show without photos mixes single and consecutive bursts half a second 
 
     const sideBursts = [...flashes.values()];
     const [mainBurst, ...echoes] = sideBursts.splice(count);
+    assert.deepEqual(greetingSizes, [width > height ? width * 0.09 : width * 0.125]);
     assert.equal(echoes.length, width > height ? 3 : 0);
     assert.ok(echoes.every(flash => flash.x < width / 2));
     assert.equal(mainBurst.x, Math.round(width * (width > height ? .795 : .5)));

@@ -91,7 +91,10 @@ function layoutText(message, width, height) {
   const ctx = mask.getContext('2d', { willReadFrequently: true });
   const widthOf = text => ctx.measureText(text).width;
   const landscape = width > height;
-  const preferred = Math.min(width * (landscape ? 0.075 : 0.125), height * 0.132, 118);
+  const largeGreeting = landscape && message === '圣诞快乐';
+  const preferred = largeGreeting
+    ? Math.min(width * 0.09, height * 0.18, 168)
+    : Math.min(width * (landscape ? 0.075 : 0.125), height * 0.132, 118);
   const maxWidth = width * (landscape ? 0.36 : 0.86);
   ctx.font = textFont(preferred);
   const lines = wrapText(message, maxWidth, preferred, widthOf);
@@ -99,6 +102,8 @@ function layoutText(message, width, height) {
   ctx.font = textFont(size);
   const label = sampleText(mask, ctx, lines, size, Math.max(...lines.map(widthOf)));
   const centerY = Math.max(height * TEXT_CENTER, height * 0.12 + label.height / 2);
+  // 保持采样数量上限，适当增大火星以免放大后笔画变稀。
+  label.sparkScale = largeGreeting ? Math.min(1.65, Math.max(1.2, size / 96)) : 1;
   label.y = centerY;
   return { labels: [label], centerY, centerX: width * (landscape ? 0.795 : 0.5) };
 }
@@ -281,7 +286,7 @@ function drawBlessing(ctx, { labels, centerY, centerX }, age, alpha, reduced, th
       const angle = seed * Math.PI * 2;
       const px = centerX + x * expansion + Math.cos(angle) * release * 38;
       const py = centerY + (label.y + y - centerY) * expansion + (16 + Math.sin(angle) * 31) * release;
-      const size = 0.90 + seed * 0.80;
+      const size = (0.90 + seed * 0.80) * label.sparkScale;
       const twinkle = reduced ? 0.94 : 0.72 + 0.27 * Math.cos(age * 5 + seed * 31);
       ctx.globalAlpha = Math.min(1, alpha * twinkle * (1 + 0.26 * flash));
       ctx.fillRect(px - size * 0.5, py - size * 0.5, size, size);
