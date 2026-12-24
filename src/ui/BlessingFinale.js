@@ -29,7 +29,10 @@ function paintSpark(ctx, sprite, x, y, radius) {
   ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
 }
 
-const textFont = (size) => '400 ' + size
+export const DEFAULT_FINALE = 'Merry Christmas';
+const textFont = (size, script) => script
+  ? '400 ' + size + 'px "Great Vibes", "Snell Roundhand", cursive'
+  : '400 ' + size
   + 'px "Long Cang", "STKaiti", "Kaiti SC", "KaiTi", "Songti SC", "Noto Serif SC", Georgia, serif';
 
 function wrapText(text, maxWidth, size, widthOf) {
@@ -53,12 +56,14 @@ function wrapText(text, maxWidth, size, widthOf) {
 }
 
 // 先将文字绘制到小画布，再从字形内部采样火星的位置。
-function sampleText(mask, ctx, lines, size, width) {
+function sampleText(mask, ctx, lines, size, width, script) {
   const lineHeight = size * 1.18;
   const height = lineHeight * lines.length;
-  mask.width = Math.ceil(width + 16);
+  mask.width = Math.ceil(width + 16 + (script ? size * 0.6 : 0));
   mask.height = Math.ceil(height + size * 0.36 + 16);
-  ctx.font = textFont(size);
+  ctx.font = textFont(size, script);
+  // 保留一层淡金色连笔，避免细线在粒子之间断开。
+  if (script) ctx.fillStyle = ctx.strokeStyle = '#ffdda0';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   // 只加厚用于采样的字形，让较细的笔锋也能留下火星。
@@ -83,7 +88,7 @@ function sampleText(mask, ctx, lines, size, width) {
       }
     }
   }
-  return { points, height, mask };
+  return { points, height, mask, script };
 }
 
 function layoutText(message, width, height) {
@@ -91,16 +96,19 @@ function layoutText(message, width, height) {
   const ctx = mask.getContext('2d', { willReadFrequently: true });
   const widthOf = text => ctx.measureText(text).width;
   const landscape = width > height;
-  const largeGreeting = landscape && message === '圣诞快乐';
+  const script = message === DEFAULT_FINALE;
+  const largeGreeting = landscape && script;
   const preferred = largeGreeting
     ? Math.min(width * 0.155, height * 0.265, 296)
     : Math.min(width * (landscape ? 0.075 : 0.125), height * 0.132, 118);
-  const maxWidth = largeGreeting ? width * 0.66 : width * (landscape ? 0.36 : 0.86);
-  ctx.font = textFont(preferred);
-  const lines = wrapText(message, maxWidth, preferred, widthOf);
+  const maxWidth = largeGreeting ? width * 0.74 : width * (landscape ? 0.36 : 0.86);
+  ctx.font = textFont(preferred, script);
+  const lines = script
+    ? (landscape ? [message] : message.split(' '))
+    : wrapText(message, maxWidth, preferred, widthOf);
   const size = Math.min(preferred, preferred * maxWidth / Math.max(...lines.map(widthOf)));
-  ctx.font = textFont(size);
-  const label = sampleText(mask, ctx, lines, size, Math.max(...lines.map(widthOf)));
+  ctx.font = textFont(size, script);
+  const label = sampleText(mask, ctx, lines, size, Math.max(...lines.map(widthOf)), script);
   const centerY = Math.max(height * (largeGreeting ? 0.43 : TEXT_CENTER), height * 0.12 + label.height / 2);
   // 保持采样数量上限，适当增大火星以免放大后笔画变稀。
   label.sparkScale = largeGreeting ? Math.min(3.2, Math.max(1.2, size / 90)) : 1;
@@ -275,12 +283,12 @@ function drawBlessing(ctx, { labels, centerY, centerX }, age, alpha, reduced, th
   const expansion = 1 - 0.16 * flash;
   ctx.fillStyle = theme.textColor;
   for (const label of labels) {
-    // Only shadow the pen strokes, never darken the sky around them.
+    // 连笔底色在火星散开时同步隐去。
     ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = alpha * .42;
+    ctx.globalAlpha = alpha * (label.script ? .68 * (1 - release) : .42);
     const w = label.mask.width * expansion;
     const h = label.mask.height * expansion;
-    ctx.drawImage(label.mask, centerX - w / 2, centerY - h / 2 + 2, w, h);
+    ctx.drawImage(label.mask, centerX - w / 2, centerY - h / 2 + (label.script ? 0 : 2), w, h);
     ctx.globalCompositeOperation = reduced ? 'source-over' : 'lighter';
     for (const [x, y, seed] of label.points) {
       const angle = seed * Math.PI * 2;
@@ -330,7 +338,7 @@ export class BlessingFinale {
       complete();
       return;
     }
-    const message = clean(blessing.fireworkText, 24) || '圣诞快乐';
+    const message = clean(blessing.fireworkText, 24) || DEFAULT_FINALE;
     this.canvas.setAttribute('aria-label', message);
     this.canvas.hidden = false;
 
@@ -347,7 +355,7 @@ export class BlessingFinale {
       0.5, TEXT_CENTER, bursts.at(-1).start + 0.95, GOLD, amber, 1, 304
     );
     const textStart = centerBurst ? centerBurst.start + 0.30 : 0;
-    const centered = message === '圣诞快乐';
+    const centered = message === DEFAULT_FINALE;
     // Keep the echoes clear of the final lettering.
     if (centerBurst && (this.canvas.clientWidth || window.innerWidth) >
         (this.canvas.clientHeight || window.innerHeight)) {

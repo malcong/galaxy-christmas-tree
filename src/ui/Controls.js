@@ -4,7 +4,7 @@ import { THEMES, THEME_ORDER } from '../config/themes.js';
 import { normalizeImageFile } from '../storage/PhotoStore.js';
 import { MAX_SHARE_PHOTOS, treeShareUrl } from '../storage/TreeShare.js';
 import { TreeShareDialog } from './TreeShareDialog.js';
-import { BlessingFinale } from './BlessingFinale.js';
+import { BlessingFinale, DEFAULT_FINALE } from './BlessingFinale.js';
 import {
   getFullscreenElement,
   enterFullscreen,
@@ -221,7 +221,7 @@ export class Controls {
   }
 
   _getBlessingChars(blessing = this.blessing) {
-    const text = [blessing?.to, ...(blessing?.lines || []), blessing?.fireworkText || '圣诞快乐']
+    const text = [blessing?.to, ...(blessing?.lines || []), blessing?.fireworkText || DEFAULT_FINALE]
       .join('').replace(/\s+/g, '');
     return Array.from(new Set(text));
   }

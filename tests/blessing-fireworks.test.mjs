@@ -51,7 +51,8 @@ test('the show without photos mixes single and consecutive bursts half a second 
       measureText: () => ({ width: 30 }),
       getImageData: () => ({ data: [] }),
       setTransform: noop, clearRect: noop, fillRect: noop, fillText(text) {
-        if (text === '圣诞快乐') greetingSizes.push(parseFloat(this.font.split(' ')[1]));
+        assert.match(this.font, /"Great Vibes"/);
+        greetingSizes.push([text, parseFloat(this.font.split(' ')[1])]);
       }, strokeText: noop,
       beginPath: noop, moveTo: noop, lineTo: noop, stroke: noop,
       drawImage(_sprite, left, top, diameter) {
@@ -75,7 +76,9 @@ test('the show without photos mixes single and consecutive bursts half a second 
 
     const sideBursts = [...flashes.values()];
     const [mainBurst, ...echoes] = sideBursts.splice(count);
-    assert.deepEqual(greetingSizes, [width > height ? Math.min(width * .155, height * .265, 296) : width * 0.125]);
+    assert.deepEqual(greetingSizes, width > height
+      ? [["Merry Christmas", Math.min(width * .155, height * .265, 296)]]
+      : [["Merry", width * .125], ["Christmas", width * .125]]);
     assert.equal(echoes.length, width > height ? 3 : 0);
     assert.ok(echoes.every(flash => Math.abs(flash.x - width / 2) > width * .32));
     assert.equal(mainBurst.x, Math.round(width * .5));
