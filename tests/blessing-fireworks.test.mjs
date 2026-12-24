@@ -75,11 +75,11 @@ test('the show without photos mixes single and consecutive bursts half a second 
 
     const sideBursts = [...flashes.values()];
     const [mainBurst, ...echoes] = sideBursts.splice(count);
-    assert.deepEqual(greetingSizes, [width > height ? width * 0.09 : width * 0.125]);
+    assert.deepEqual(greetingSizes, [width > height ? Math.min(width * .155, height * .265, 296) : width * 0.125]);
     assert.equal(echoes.length, width > height ? 3 : 0);
-    assert.ok(echoes.every(flash => flash.x < width / 2));
-    assert.equal(mainBurst.x, Math.round(width * (width > height ? .795 : .5)));
-    assert.equal(mainBurst.y, Math.round(height * 0.34));
+    assert.ok(echoes.every(flash => Math.abs(flash.x - width / 2) > width * .32));
+    assert.equal(mainBurst.x, Math.round(width * .5));
+    assert.equal(mainBurst.y, Math.round(height * (width > height ? .43 : .34)));
     // Text appears 300 ms after the central flash, then lasts 5.5 seconds.
     assert.ok(Math.abs(now - 40 - mainBurst.now - 5800) <= 40);
     assert.equal(sideBursts.length, count);

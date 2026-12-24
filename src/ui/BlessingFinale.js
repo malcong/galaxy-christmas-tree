@@ -93,19 +93,19 @@ function layoutText(message, width, height) {
   const landscape = width > height;
   const largeGreeting = landscape && message === '圣诞快乐';
   const preferred = largeGreeting
-    ? Math.min(width * 0.09, height * 0.18, 168)
+    ? Math.min(width * 0.155, height * 0.265, 296)
     : Math.min(width * (landscape ? 0.075 : 0.125), height * 0.132, 118);
-  const maxWidth = width * (landscape ? 0.36 : 0.86);
+  const maxWidth = largeGreeting ? width * 0.66 : width * (landscape ? 0.36 : 0.86);
   ctx.font = textFont(preferred);
   const lines = wrapText(message, maxWidth, preferred, widthOf);
   const size = Math.min(preferred, preferred * maxWidth / Math.max(...lines.map(widthOf)));
   ctx.font = textFont(size);
   const label = sampleText(mask, ctx, lines, size, Math.max(...lines.map(widthOf)));
-  const centerY = Math.max(height * TEXT_CENTER, height * 0.12 + label.height / 2);
+  const centerY = Math.max(height * (largeGreeting ? 0.43 : TEXT_CENTER), height * 0.12 + label.height / 2);
   // 保持采样数量上限，适当增大火星以免放大后笔画变稀。
-  label.sparkScale = largeGreeting ? Math.min(1.65, Math.max(1.2, size / 96)) : 1;
+  label.sparkScale = largeGreeting ? Math.min(3.2, Math.max(1.2, size / 90)) : 1;
   label.y = centerY;
-  return { labels: [label], centerY, centerX: width * (landscape ? 0.795 : 0.5) };
+  return { labels: [label], centerY, centerX: width * (landscape && !largeGreeting ? 0.795 : 0.5), largeGreeting };
 }
 
 function makeBurst(x, y, start, color, sprite, scale, outer = 104) {
@@ -347,13 +347,14 @@ export class BlessingFinale {
       0.5, TEXT_CENTER, bursts.at(-1).start + 0.95, GOLD, amber, 1, 304
     );
     const textStart = centerBurst ? centerBurst.start + 0.30 : 0;
-    // Echo the final burst across the lake, leaving room to read on the right.
+    const centered = message === '圣诞快乐';
+    // Keep the echoes clear of the final lettering.
     if (centerBurst && (this.canvas.clientWidth || window.innerWidth) >
         (this.canvas.clientHeight || window.innerHeight)) {
       bursts.push(
-        makeBurst(.24, .39, textStart + .42, '#ffad92', rose, .91, 62),
-        makeBurst(.12, .24, textStart + 1.08, '#b9caff', blue, .66, 48),
-        makeBurst(.29, .28, textStart + 2.25, GOLD, amber, 1.08, 84)
+        makeBurst(centered ? .12 : .24, .39, textStart + .42, '#ffad92', rose, .91, 62),
+        makeBurst(centered ? .88 : .12, .24, textStart + 1.08, '#b9caff', blue, .66, 48),
+        makeBurst(centered ? .17 : .29, centered ? .18 : .28, textStart + 2.25, GOLD, amber, 1.08, 84)
       );
     }
     let width = 0;
@@ -380,6 +381,14 @@ export class BlessingFinale {
         this.canvas.height = Math.round(h * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         layout = layoutText(message, w, h);
+        if (layout.largeGreeting) {
+          const { centerX: x, centerY: y } = layout;
+          const shade = ctx.createRadialGradient(x, y, 0, x, y, h * 0.53);
+          shade.addColorStop(0, 'rgba(2,5,19,.77)');
+          shade.addColorStop(0.45, 'rgba(2,5,19,.48)');
+          shade.addColorStop(1, 'rgba(2,5,19,0)');
+          layout.shade = shade;
+        }
         if (centerBurst) {
           centerBurst.x = layout.centerX / w;
           centerBurst.y = layout.centerY / h;
@@ -414,6 +423,13 @@ export class BlessingFinale {
         }
         const ignition = reduced ? 1 : 0.48 + 0.52 * unit(age / 0.22);
         const alpha = ignition * unit((TEXT_SECONDS - age) / 1.05);
+        // 只在落字时柔化树心和烟花，保留两侧夜空。
+        if (layout.shade) {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = layout.shade;
+          ctx.fillRect(0, 0, width, height);
+        }
         drawBlessing(ctx, layout, age, alpha, reduced, theme, letterSpark);
       }
       this.frame = requestAnimationFrame(render);
